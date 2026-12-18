@@ -108,6 +108,13 @@
             android:name=".ui.RoutingEditActivity"
             android:exported="false" />
         <activity
+            android:name=".ui.RuleSubscriptionActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.RuleSubscriptionEditActivity"
+            android:exported="false"
+            android:windowSoftInputMode="stateUnchanged" />
+        <activity
             android:name=".ui.SubSettingActivity"
             android:exported="false" />
         <activity

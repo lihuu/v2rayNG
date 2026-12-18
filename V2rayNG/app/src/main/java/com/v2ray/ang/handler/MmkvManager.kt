@@ -1,12 +1,14 @@
 package com.v2ray.ang.handler
 
 import com.tencent.mmkv.MMKV
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
 import com.v2ray.ang.AppConfig.PREF_IS_BOOTED
 import com.v2ray.ang.AppConfig.PREF_ROUTING_RULESET
 import com.v2ray.ang.dto.entities.AssetUrlCache
 import com.v2ray.ang.dto.entities.AssetUrlItem
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.dto.entities.RuleSubscriptionItem
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.dto.entities.ServerAffiliationInfo
 import com.v2ray.ang.dto.entities.SubscriptionCache
@@ -523,6 +525,27 @@ object MmkvManager {
             encodeSettings(PREF_ROUTING_RULESET, "")
         else
             encodeSettings(PREF_ROUTING_RULESET, JsonUtil.toJson(rulesetList))
+    }
+
+    /**
+     * Decodes rule subscriptions (separate from node subscriptions).
+     */
+    fun decodeRuleSubscriptions(): MutableList<RuleSubscriptionItem> {
+        val json = settingsStorage.decodeString(AppConfig.PREF_RULE_SUBSCRIPTIONS)
+        if (json.isNullOrEmpty()) return mutableListOf()
+        return JsonUtil.fromJson(json, Array<RuleSubscriptionItem>::class.java)?.toMutableList()
+            ?: mutableListOf()
+    }
+
+    /**
+     * Encodes rule subscriptions.
+     */
+    fun encodeRuleSubscriptions(list: List<RuleSubscriptionItem>) {
+        if (list.isEmpty()) {
+            encodeSettings(AppConfig.PREF_RULE_SUBSCRIPTIONS, "")
+        } else {
+            encodeSettings(AppConfig.PREF_RULE_SUBSCRIPTIONS, JsonUtil.toJson(list))
+        }
     }
 
     //endregion

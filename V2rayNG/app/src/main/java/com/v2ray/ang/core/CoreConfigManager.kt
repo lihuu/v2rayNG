@@ -452,13 +452,93 @@ object CoreConfigManager {
         val existingTags = v2rayConfig.outbounds.mapTo(mutableSetOf()) { it.tag }
 
         customOutbounds.forEach { (tag, profile) ->
-            if (tag in existingTags) return@forEach
+            if (tag in existingTags || v2rayConfig.routing.balancers?.any { it.tag == tag } == true) return@forEach
+            if (profile.configType == EConfigType.POLICYGROUP) {
+                injectCustomPolicyGroup(v2rayConfig, tag, profile, existingTags)
+                return@forEach
+            }
             val outbound = convertProfile2Outbound(profile)
                 ?: error("Could not convert profile '$tag' to outbound")
             outbound.tag = tag
             v2rayConfig.outbounds.add(outbound)
             existingTags.add(tag)
             LogUtil.d(AppConfig.TAG, "Injected custom outbound: tag='$tag'")
+        }
+    }
+
+    /**
+     * Injects a policy group selected as a routing outbound as member outbounds + a dedicated balancer.
+     */
+    private fun injectCustomPolicyGroup(
+        v2rayConfig: V2rayConfig,
+        tag: String,
+        profile: ProfileItem,
+        existingTags: MutableSet<String>,
+    ) {
+        val members = CoreConfigContextBuilder.resolvePolicyGroupProfiles(profile)
+        val memberTags = mutableListOf<String>()
+        var memberIndex = 0
+        members.forEach { member ->
+            val outbound = convertProfile2Outbound(member) ?: return@forEach
+            var memberTag = "group:$tag:${++memberIndex}"
+            while (memberTag in existingTags) memberTag += "#"
+            outbound.tag = memberTag
+            v2rayConfig.outbounds.add(outbound)
+            existingTags.add(memberTag)
+            memberTags.add(memberTag)
+        }
+        if (memberTags.isEmpty()) {
+            error("Policy group '$tag' has no valid outbounds")
+        }
+
+        val strategyType = when (profile.policyGroupType) {
+            "1" -> "leastLoad"
+            "2" -> "random"
+            "3" -> "roundRobin"
+            else -> "leastPing"
+        }
+        val balancer = V2rayConfig.RoutingBean.BalancerBean(
+            tag = tag,
+            selector = memberTags,
+            strategy = V2rayConfig.RoutingBean.StrategyObject(type = strategyType),
+        )
+        val balancers = v2rayConfig.routing.balancers.orEmpty().filterNot { it.tag == tag }
+        v2rayConfig.routing.balancers = balancers + balancer
+        ensureObservatoryForPolicyGroup(v2rayConfig, strategyType, memberTags)
+        LogUtil.d(AppConfig.TAG, "Injected custom policy group outbound: tag='$tag'")
+    }
+
+    private fun ensureObservatoryForPolicyGroup(
+        v2rayConfig: V2rayConfig,
+        strategyType: String,
+        memberTags: List<String>,
+    ) {
+        val delayTestUrl = MmkvManager.decodeSettingsString(AppConfig.PREF_DELAY_TEST_URL) ?: AppConfig.DELAY_TEST_URL
+        when (strategyType) {
+            "leastLoad" -> {
+                v2rayConfig.burstObservatory = v2rayConfig.burstObservatory?.let {
+                    it.copy(subjectSelector = (it.subjectSelector + memberTags).distinct())
+                } ?: V2rayConfig.BurstObservatoryObject(
+                    subjectSelector = memberTags,
+                    pingConfig = V2rayConfig.BurstObservatoryObject.PingConfigObject(
+                        destination = delayTestUrl,
+                        interval = "5m",
+                        sampling = 2,
+                        timeout = "30s",
+                    ),
+                )
+            }
+
+            "leastPing" -> {
+                v2rayConfig.observatory = v2rayConfig.observatory?.let {
+                    it.copy(subjectSelector = (it.subjectSelector + memberTags).distinct())
+                } ?: V2rayConfig.ObservatoryObject(
+                    subjectSelector = memberTags,
+                    probeUrl = delayTestUrl,
+                    probeInterval = "3m",
+                    enableConcurrency = true,
+                )
+            }
         }
     }
 
@@ -498,7 +578,7 @@ object CoreConfigManager {
             return
         }
 
-        val rule = JsonUtil.fromJson(JsonUtil.toJson(item), V2rayConfig.RoutingBean.RulesBean::class.java) ?: return
+        val rule = CoreRoutingRuleMapper.map(item)
 
         // Replace specific geoip rules with ext versions
         rule.ip?.let { ipList ->
@@ -525,15 +605,14 @@ object CoreConfigManager {
             rule.process = null
         }
 
-        // If the outbound tag is a custom one that failed to inject, fall back to proxy
-        val outboundTag = rule.outboundTag
-        if (!outboundTag.isNullOrBlank()
-            && outboundTag !in AppConfig.BUILTIN_OUTBOUND_TAGS
-            && v2rayConfig.outbounds.none { it.tag == outboundTag }
-        ) {
-            LogUtil.w(AppConfig.TAG, "Outbound tag '$outboundTag' not found, falling back to '${AppConfig.TAG_PROXY}'")
-            rule.outboundTag = AppConfig.TAG_PROXY
-        }
+        val outboundTags = v2rayConfig.outbounds.mapTo(mutableSetOf()) { it.tag }
+        val balancerTags = v2rayConfig.routing.balancers.orEmpty().mapTo(mutableSetOf()) { it.tag }
+        CoreRoutingRuleMapper.resolveOutbound(
+            rule = rule,
+            builtinTags = AppConfig.BUILTIN_OUTBOUND_TAGS,
+            outboundTags = outboundTags,
+            balancerTags = balancerTags,
+        )
 
         v2rayConfig.routing.rules.add(rule)
     }
@@ -817,8 +896,10 @@ object CoreConfigManager {
                         type = "leastLoad"
                     )
                 )
-                v2rayConfig.routing.balancers = listOf(balancer)
-                v2rayConfig.burstObservatory = V2rayConfig.BurstObservatoryObject(
+                v2rayConfig.routing.balancers = v2rayConfig.routing.balancers.orEmpty().filterNot { it.tag == AppConfig.TAG_BALANCER } + balancer
+                v2rayConfig.burstObservatory = v2rayConfig.burstObservatory?.let {
+                    it.copy(subjectSelector = (it.subjectSelector + lstSelector).distinct())
+                } ?: V2rayConfig.BurstObservatoryObject(
                     subjectSelector = lstSelector,
                     pingConfig = V2rayConfig.BurstObservatoryObject.PingConfigObject(
                         destination = MmkvManager.decodeSettingsString(AppConfig.PREF_DELAY_TEST_URL) ?: AppConfig.DELAY_TEST_URL,
@@ -838,7 +919,7 @@ object CoreConfigManager {
                         type = "random"
                     )
                 )
-                v2rayConfig.routing.balancers = listOf(balancer)
+                v2rayConfig.routing.balancers = v2rayConfig.routing.balancers.orEmpty().filterNot { it.tag == AppConfig.TAG_BALANCER } + balancer
             }
 
             "3" -> {
@@ -850,7 +931,7 @@ object CoreConfigManager {
                         type = "roundRobin"
                     )
                 )
-                v2rayConfig.routing.balancers = listOf(balancer)
+                v2rayConfig.routing.balancers = v2rayConfig.routing.balancers.orEmpty().filterNot { it.tag == AppConfig.TAG_BALANCER } + balancer
             }
 
             else -> {
@@ -862,8 +943,10 @@ object CoreConfigManager {
                         type = "leastPing"
                     )
                 )
-                v2rayConfig.routing.balancers = listOf(balancer)
-                v2rayConfig.observatory = V2rayConfig.ObservatoryObject(
+                v2rayConfig.routing.balancers = v2rayConfig.routing.balancers.orEmpty().filterNot { it.tag == AppConfig.TAG_BALANCER } + balancer
+                v2rayConfig.observatory = v2rayConfig.observatory?.let {
+                    it.copy(subjectSelector = (it.subjectSelector + lstSelector).distinct())
+                } ?: V2rayConfig.ObservatoryObject(
                     subjectSelector = lstSelector,
                     probeUrl = MmkvManager.decodeSettingsString(AppConfig.PREF_DELAY_TEST_URL) ?: AppConfig.DELAY_TEST_URL,
                     probeInterval = "3m",

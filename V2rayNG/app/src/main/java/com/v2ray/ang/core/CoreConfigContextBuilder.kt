@@ -65,7 +65,7 @@ object CoreConfigContextBuilder {
     }
 
     /** Resolves policy-group members with the same filters as runtime build. */
-    private fun resolvePolicyGroupProfiles(config: ProfileItem): List<ProfileItem> {
+    fun resolvePolicyGroupProfiles(config: ProfileItem): List<ProfileItem> {
         try {
             val serverList = MmkvManager.decodeAllServerList()
             return serverList

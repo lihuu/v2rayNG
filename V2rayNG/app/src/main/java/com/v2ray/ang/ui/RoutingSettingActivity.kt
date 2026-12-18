@@ -60,11 +60,24 @@ class RoutingSettingActivity : HelperBaseActivity() {
         binding.layoutDomainStrategy.setOnClickListener {
             setDomainStrategy()
         }
+        binding.layoutRuleSubscriptions.setOnClickListener {
+            startActivity(Intent(this, RuleSubscriptionActivity::class.java))
+        }
     }
 
     override fun onResume() {
         super.onResume()
         refreshData()
+        updateRuleSubscriptionsSummary()
+    }
+
+    private fun updateRuleSubscriptionsSummary() {
+        val count = MmkvManager.decodeRuleSubscriptions().size
+        binding.tvRuleSubscriptionsSummary.text = if (count > 0) {
+            getString(R.string.routing_settings_rule_subscriptions_count, count)
+        } else {
+            getString(R.string.routing_settings_rule_subscriptions_summary)
+        }
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {

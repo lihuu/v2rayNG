@@ -18,8 +18,8 @@ data class V2rayConfig(
     val reverse: Any? = null,
     var fakedns: Any? = null,
     val browserForwarder: Any? = null,
-    var observatory: Any? = null,
-    var burstObservatory: Any? = null
+    var observatory: ObservatoryObject? = null,
+    var burstObservatory: BurstObservatoryObject? = null
 ) {
 
     data class LogBean(
