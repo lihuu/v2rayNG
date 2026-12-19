@@ -181,6 +181,9 @@
             android:windowSoftInputMode="stateUnchanged|adjustResize"
             android:exported="false" />
         <activity
+            android:name=".ui.mobile.GeneratedXrayConfigActivity"
+            android:exported="false" />
+        <activity
             android:name=".ui.mobile.WifiGuardActivity"
             android:exported="false" />
         <activity

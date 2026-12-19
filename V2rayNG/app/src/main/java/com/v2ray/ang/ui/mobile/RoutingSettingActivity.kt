@@ -257,6 +257,15 @@ fun RoutingSettingScreen(
                         )
                         HorizontalDivider(modifier = Modifier.padding(start = 60.dp), color = em.divider)
                         RoutingActionRow(
+                            iconRes = R.drawable.ic_source_code_24dp,
+                            title = "查看 / 编辑最终 Xray 配置",
+                            subtitle = "核对 routing.rules 顺序、复制分享或另存为 JSON 节点",
+                            onClick = {
+                                context.startActivity(Intent(context, GeneratedXrayConfigActivity::class.java))
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 60.dp), color = em.divider)
+                        RoutingActionRow(
                             iconRes = R.drawable.ic_rule_sub_24dp,
                             title = stringResource(R.string.rule_subscription_title),
                             subtitle = when {

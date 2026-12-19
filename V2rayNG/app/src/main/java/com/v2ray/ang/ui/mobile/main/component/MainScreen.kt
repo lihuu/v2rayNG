@@ -74,6 +74,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.PolicyOverview
 import com.v2ray.ang.ui.mobile.PolicySummary
+import com.v2ray.ang.ui.mobile.GeneratedXrayConfigActivity
 import com.v2ray.ang.ui.mobile.RuleSubscriptionActivity
 import com.v2ray.ang.ui.mobile.WifiGuardActivity
 import com.v2ray.ang.service.WifiGuardService
@@ -1127,6 +1128,13 @@ private fun SettingsTabContent(
             SettingsCardRow(R.drawable.ic_rule_sub_24dp, "规则集订阅", policyOverview?.let { "${it.subscriptionCount} 个订阅" }, onClick = onOpenRuleSubs)
             SettingsCardDivider()
             SettingsCardRow(R.drawable.ic_search_24dp, "域名分流预览", "即时验证", onClick = onOpenDomainPreview)
+            SettingsCardDivider()
+            SettingsCardRow(
+                R.drawable.ic_source_code_24dp,
+                "最终 Xray 配置",
+                "查看 / 编辑 / 分享",
+                onClick = { context.startActivity(Intent(context, GeneratedXrayConfigActivity::class.java)) },
+            )
             SettingsCardDivider()
             SettingsCardRow(R.drawable.ic_per_apps_24dp, "分应用代理", null, onClick = { onNavigate(MainDestination.PerAppProxy) })
         }
