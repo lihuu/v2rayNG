@@ -188,8 +188,9 @@ val dividerColorLight = Color(0xFFE5EBE8)
 val dividerColorDark = Color(0xFF273530)
 
 object ThemeManager {
+    // Default to Light ("1") to match the approved Stitch Emerald Minimal design unless user chooses otherwise.
     private val _themeMode = MutableStateFlow(
-        MmkvManager.decodeSettingsString(AppConfig.PREF_UI_MODE_NIGHT, "0") ?: "0"
+        MmkvManager.decodeSettingsString(AppConfig.PREF_UI_MODE_NIGHT, "1") ?: "1"
     )
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
@@ -211,7 +212,7 @@ object ThemeManager {
 
     fun refresh() {
         _themeMode.value =
-            MmkvManager.decodeSettingsString(AppConfig.PREF_UI_MODE_NIGHT, "0") ?: "0"
+            MmkvManager.decodeSettingsString(AppConfig.PREF_UI_MODE_NIGHT, "1") ?: "1"
         _dynamicColorEnabled.value =
             MmkvManager.decodeSettingsBool(AppConfig.PREF_DYNAMIC_COLOR, false)
     }
@@ -221,9 +222,9 @@ object ThemeManager {
 fun resolveDarkTheme(): Boolean {
     val mode by ThemeManager.themeMode.collectAsState()
     return when (mode) {
-        "1" -> false
         "2" -> true
-        else -> isSystemInDarkTheme()
+        "0" -> isSystemInDarkTheme()
+        else -> false
     }
 }
 

@@ -91,8 +91,8 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class HomeTab(val label: String, val iconRes: Int) {
-    Connect("连接", R.drawable.ic_play_24dp),
-    Nodes("节点", R.drawable.ic_routing_24dp),
+    Connect("连接", R.drawable.ic_power_24dp),
+    Nodes("节点", R.drawable.ic_nodes_24dp),
     Subs("订阅", R.drawable.ic_subscriptions_24dp),
     Settings("设置", R.drawable.ic_settings_24dp),
 }
@@ -495,14 +495,14 @@ private fun ConnectTabContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 14.dp),
+                .padding(vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             OrbitalConnectButton(
                 state = orbitalState,
                 contentDescriptionText = if (isRunning) stringResource(R.string.acc_stop) else stringResource(R.string.acc_start),
                 onClick = onToggleService,
-                size = 196.dp,
+                size = 184.dp,
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
