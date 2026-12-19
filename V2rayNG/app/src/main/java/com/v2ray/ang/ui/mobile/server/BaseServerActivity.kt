@@ -388,7 +388,7 @@ abstract class BaseServerActivity : BaseComponentActivity() {
     }
 
     protected fun validateBasicConfig(state: ServerUiState): Boolean {
-        return viewModel.validateBasicConfig(state)
+        return viewModel.validateBasicConfig(state, editGuid)
     }
 
     protected open fun validateProtocolConfig(config: ProfileItem): Boolean = true

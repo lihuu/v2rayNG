@@ -14,6 +14,7 @@ data class RulesetItem(
     var protocol: List<String>? = null,
     var enabled: Boolean = true,
     var locked: Boolean? = false,
+    var ruleSubscriptionId: String? = null,
 ) {
     // Shared DNS and VPN routes cannot retain an app-specific match.
     internal val appliesToAllApps: Boolean get() = enabled && process.isNullOrEmpty()

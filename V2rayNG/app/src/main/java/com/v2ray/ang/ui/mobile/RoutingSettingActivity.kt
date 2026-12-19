@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -34,24 +36,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.R
+import com.v2ray.ang.dto.entities.ProfileEntry
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.enums.RoutingType
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.helper.QRCodeScanContract
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
 import com.v2ray.ang.ui.mobile.compose.AppDropdownMenuItems
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.ItemDivider
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsBottomPadding
+import com.v2ray.ang.ui.mobile.compose.PreferenceGroupHeader
 import com.v2ray.ang.ui.mobile.compose.ReorderableListItem
 import com.v2ray.ang.ui.mobile.compose.SelectListDialog
 import com.v2ray.ang.ui.mobile.compose.SettingsListItem
+import com.v2ray.ang.ui.mobile.compose.SettingsMenuItem
 import com.v2ray.ang.ui.mobile.compose.colorConfigType
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.vm.RoutingSettingsViewModel
@@ -92,6 +100,11 @@ class RoutingSettingActivity : BaseComponentActivity() {
             onEditRule = { position ->
                 startActivity(Intent(this, RoutingEditActivity::class.java).putExtra("position", position))
             },
+            onRuleSubscriptions = {
+                startActivity(Intent(this, RuleSubscriptionActivity::class.java))
+            },
+            onCreateChain = { openChainEditor(null) },
+            onEditChain = { entry -> openChainEditor(entry) },
             onDomainStrategySelected = { value -> viewModel.setDomainStrategy(value) },
             onImportPredefined = { type -> viewModel.importPredefined(type) },
             onImportClipboard = { viewModel.importFromClipboard() },
@@ -100,9 +113,25 @@ class RoutingSettingActivity : BaseComponentActivity() {
         )
     }
 
+    private fun openChainEditor(entry: ProfileEntry?) {
+        val intent = Intent(this, com.v2ray.ang.ui.mobile.server.ServerProxyChainActivity::class.java).apply {
+            putExtra("createConfigType", com.v2ray.ang.enums.EConfigType.PROXYCHAIN.value)
+            if (entry != null) {
+                putExtra("guid", entry.guid)
+                putExtra("isRunning", entry.guid == MmkvManager.getSelectServer())
+                putExtra("subscriptionId", entry.profile.subscriptionId)
+            } else {
+                // Chains are created independently so node-subscription refreshes cannot remove them.
+                putExtra("subscriptionId", "")
+            }
+        }
+        startActivity(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.reload()
+        viewModel.reloadPolicyOverview()
     }
 }
 
@@ -112,6 +141,9 @@ fun RoutingSettingScreen(
     onBackClick: () -> Unit,
     onAddRule: () -> Unit,
     onEditRule: (Int) -> Unit,
+    onRuleSubscriptions: () -> Unit,
+    onCreateChain: () -> Unit,
+    onEditChain: (ProfileEntry) -> Unit,
     onDomainStrategySelected: (String) -> Unit,
     onImportPredefined: (RoutingType) -> Unit,
     onImportClipboard: () -> Unit,
@@ -121,8 +153,10 @@ fun RoutingSettingScreen(
     val rulesets by viewModel.rulesetsFlow.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val domainStrategy by viewModel.domainStrategy.collectAsStateWithLifecycle()
+    val overview by viewModel.policyOverview.collectAsStateWithLifecycle()
     var showMenu by remember { mutableStateOf(false) }
     var showPresetDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     val domainStrategies = stringArrayResource(R.array.routing_domain_strategy).toList()
     val lazyListState = rememberLazyListState()
@@ -137,7 +171,7 @@ fun RoutingSettingScreen(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
-                title = stringResource(R.string.routing_settings_title),
+                title = stringResource(R.string.routing_settings_policy_title),
                 onBackClick = onBackClick,
                 isLoading = isLoading,
                 actions = {
@@ -182,6 +216,74 @@ fun RoutingSettingScreen(
                 .verticalScrollbar(lazyListState),
             contentPadding = NavigationBarsBottomPadding()
         ) {
+            overview?.let { current ->
+                item(key = "policy_overview") {
+                    PolicyOverviewCard(overview = current)
+                }
+            }
+            item(key = "rule_subscriptions_entry") {
+                SettingsMenuItem(
+                    icon = painterResource(R.drawable.ic_subscriptions_24dp),
+                    title = stringResource(R.string.rule_subscription_title),
+                    subtitle = when {
+                        overview == null -> stringResource(R.string.routing_settings_rule_subscriptions_summary)
+                        overview!!.subscriptionCount > 0 -> stringResource(
+                            R.string.routing_settings_rule_subscriptions_count,
+                            overview!!.subscriptionCount
+                        )
+                        else -> stringResource(R.string.routing_settings_rule_subscriptions_summary)
+                    },
+                    onClick = onRuleSubscriptions,
+                )
+            }
+            item(key = "add_manual_rule_entry") {
+                SettingsMenuItem(
+                    icon = painterResource(R.drawable.ic_add_24dp),
+                    title = stringResource(R.string.routing_settings_add_manual_rule),
+                    subtitle = stringResource(R.string.routing_settings_add_manual_summary),
+                    onClick = onAddRule,
+                )
+            }
+            item(key = "chain_header") {
+                PreferenceGroupHeader(title = stringResource(R.string.routing_settings_chain_title))
+            }
+            item(key = "create_chain_entry") {
+                SettingsMenuItem(
+                    icon = painterResource(R.drawable.ic_routing_24dp),
+                    title = stringResource(R.string.routing_settings_create_chain),
+                    subtitle = stringResource(R.string.routing_settings_chain_help),
+                    onClick = onCreateChain,
+                )
+            }
+            val chains = overview?.chains.orEmpty()
+            if (overview != null && chains.isEmpty()) {
+                item(key = "chain_empty") {
+                    Text(
+                        text = stringResource(R.string.routing_settings_chain_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+            chains.forEach { entry ->
+                item(key = "chain_${entry.guid}") {
+                    val display = OutboundCatalog.describe(
+                        context = context,
+                        tag = entry.profile.remarks,
+                        snapshot = overview?.snapshot ?: OutboundSnapshot(),
+                    )
+                    SettingsMenuItem(
+                        icon = painterResource(R.drawable.ic_routing_24dp),
+                        title = stringResource(
+                            R.string.routing_settings_chain_item_title,
+                            entry.profile.remarks
+                        ),
+                        subtitle = display.path,
+                        onClick = { onEditChain(entry) },
+                    )
+                }
+            }
             item(key = "domain_strategy") {
                 SettingsListItem(
                     title = stringResource(R.string.routing_settings_domain_strategy),
@@ -191,12 +293,21 @@ fun RoutingSettingScreen(
                     onSelected = { onDomainStrategySelected(it) }
                 )
             }
-            item {
-                Text(
-                    text = stringResource(R.string.routing_settings_rule_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(16.dp)
-                )
+            item(key = "rule_section_header") {
+                Column(modifier = Modifier.padding(top = 8.dp)) {
+                    Text(
+                        text = stringResource(R.string.routing_settings_rule_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.routing_settings_rule_section_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                    )
+                }
             }
 
             itemsIndexed(
@@ -211,6 +322,7 @@ fun RoutingSettingScreen(
                     ) {
                         RoutingRulesetItem(
                             ruleset = ruleset,
+                            snapshot = overview?.snapshot,
                             enabled = !isLoading,
                             onEdit = { onEditRule(index) },
                             onEnabledChange = { checked ->
@@ -224,7 +336,6 @@ fun RoutingSettingScreen(
             }
         }
     }
-
 
     if (showPresetDialog) {
         SelectListDialog(
@@ -241,12 +352,53 @@ fun RoutingSettingScreen(
 }
 
 @Composable
+private fun PolicyOverviewCard(overview: PolicyOverview) {
+    val context = LocalContext.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.routing_settings_policy_default_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = PolicySummary.defaultText(context, overview.snapshot.selected),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = PolicySummary.routingRulesText(context, overview),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 private fun RoutingRulesetItem(
     ruleset: RulesetItem,
+    snapshot: OutboundSnapshot?,
     enabled: Boolean,
     onEdit: () -> Unit,
     onEnabledChange: (Boolean) -> Unit
 ) {
+    val context = LocalContext.current
+    val outboundText = if (snapshot != null) {
+        val display = OutboundCatalog.describe(context, ruleset.outboundTag, snapshot)
+        stringResource(R.string.routing_rule_outbound_line, display.title, display.path)
+    } else {
+        ruleset.outboundTag
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -282,12 +434,14 @@ private fun RoutingRulesetItem(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (!ruleset.outboundTag.isNullOrEmpty()) {
+            if (outboundText.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = ruleset.outboundTag,
+                    text = outboundText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = colorConfigType
+                    color = colorConfigType,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
