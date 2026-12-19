@@ -1,11 +1,12 @@
 package com.v2ray.ang.handler
 
 /**
- * Parses Shadowrocket-style basic rule lists into Xray domain rules.
+ * Parses Shadowrocket / Quantumult X basic domain rule lists into Xray domain rules.
  *
  * Supported:
- *   DOMAIN,example.com        -> full:example.com
- *   DOMAIN-SUFFIX,example.com -> domain:example.com
+ *   DOMAIN,example.com / HOST,example.com               -> full:example.com
+ *   DOMAIN-SUFFIX,example.com / HOST-SUFFIX,example.com -> domain:example.com
+ *   DOMAIN-KEYWORD,google / HOST-KEYWORD,google         -> google (Xray native plain substring match)
  * A third policy column is accepted and ignored; unsupported rule types are ignored.
  */
 object RuleSubscriptionParser {
@@ -15,7 +16,11 @@ object RuleSubscriptionParser {
     )
 
     private const val TYPE_DOMAIN = "DOMAIN"
+    private const val TYPE_HOST = "HOST"
     private const val TYPE_DOMAIN_SUFFIX = "DOMAIN-SUFFIX"
+    private const val TYPE_HOST_SUFFIX = "HOST-SUFFIX"
+    private const val TYPE_DOMAIN_KEYWORD = "DOMAIN-KEYWORD"
+    private const val TYPE_HOST_KEYWORD = "HOST-KEYWORD"
 
     fun parse(content: String): ParseResult {
         if (content.isBlank()) return ParseResult(emptyList(), 0)
@@ -37,11 +42,10 @@ object RuleSubscriptionParser {
             }
 
             val type = columns[0].uppercase()
-            val value = normalizeDomain(columns[1])
-            val mapped = when {
-                value == null -> null
-                type == TYPE_DOMAIN -> "full:$value"
-                type == TYPE_DOMAIN_SUFFIX -> "domain:$value"
+            val mapped = when (type) {
+                TYPE_DOMAIN, TYPE_HOST -> normalizeDomain(columns[1])?.let { "full:$it" }
+                TYPE_DOMAIN_SUFFIX, TYPE_HOST_SUFFIX -> normalizeDomain(columns[1])?.let { "domain:$it" }
+                TYPE_DOMAIN_KEYWORD, TYPE_HOST_KEYWORD -> normalizeKeyword(columns[1])
                 else -> null
             }
 
@@ -53,6 +57,16 @@ object RuleSubscriptionParser {
         }
 
         return ParseResult(domains.toList(), ignored)
+    }
+
+    private fun normalizeKeyword(raw: String): String? {
+        val value = raw.trim().lowercase()
+        if (value.isEmpty()) return null
+        if (value.any { it.isWhitespace() || it == '/' || it == ':' || it == ',' || it == '#' }) {
+            return null
+        }
+        if (!value.matches(Regex("^[a-z0-9._-]+$"))) return null
+        return value
     }
 
     private fun normalizeDomain(raw: String): String? {

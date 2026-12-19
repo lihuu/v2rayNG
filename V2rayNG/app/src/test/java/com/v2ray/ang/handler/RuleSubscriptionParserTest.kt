@@ -58,6 +58,25 @@ class RuleSubscriptionParserTest {
     }
 
     @Test
+    fun parsesKeywordAndQuanxHostAliases() {
+        val content = """
+            DOMAIN-KEYWORD, Google, PROXY
+            HOST-KEYWORD,google
+            HOST, Exact.Example.com, direct
+            HOST-SUFFIX,example.org,proxy
+            DOMAIN-KEYWORD,bad keyword
+        """.trimIndent()
+
+        val result = RuleSubscriptionParser.parse(content)
+
+        assertEquals(
+            listOf("google", "full:exact.example.com", "domain:example.org"),
+            result.domains
+        )
+        assertEquals(1, result.ignoredLines)
+    }
+
+    @Test
     fun stripsBomAndCrLf() {
         val content = "\uFEFFDOMAIN-SUFFIX,twitter.com\r\nDOMAIN,x.com\r\n"
         assertEquals(
