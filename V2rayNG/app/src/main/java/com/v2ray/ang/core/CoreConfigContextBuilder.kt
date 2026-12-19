@@ -12,7 +12,6 @@ import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
-import com.v2ray.ang.util.Utils
 
 /**
  * Build runtime context from the selected profile.
@@ -37,7 +36,11 @@ object CoreConfigContextBuilder {
         }
 
         // Step 1: Resolve the main outbound (always tag = TAG_PROXY).
-        val primaryResolvedOutbound = resolveOutbound(AppConfig.TAG_PROXY, ProfileEntry(guid, config)) ?: run {
+        val primaryResolvedOutbound = resolveOutbound(
+            AppConfig.TAG_PROXY,
+            ProfileEntry(guid, config),
+            allowGroupChain = true,
+        ) ?: run {
             LogUtil.e(AppConfig.TAG, "Failed to resolve main outbound for '${config.remarks}'")
             return null
         }
@@ -63,25 +66,37 @@ object CoreConfigContextBuilder {
      *
      * Custom profiles are ignored at this stage and produce no entry.
      */
-    private fun resolveOutbound(tag: String, entry: ProfileEntry): CoreConfigContext.ResolvedOutbound? {
+    private fun resolveOutbound(
+        tag: String,
+        entry: ProfileEntry,
+        allowGroupChain: Boolean,
+    ): CoreConfigContext.ResolvedOutbound? {
         if (entry.profile.configType == EConfigType.CUSTOM) {
             return null
         }
 
         val (resolvedEntries, resolvedType) = when (entry.profile.configType) {
-            EConfigType.POLICYGROUP -> Pair(
-                resolvePolicyGroupEntries(entry),
-                CoreResolvedType.POLICYGROUP,
-            )
-
-            EConfigType.PROXYCHAIN -> {
-                val chainEntries = resolveProxyChainEntries(entry)
-                val type = if (chainEntries.size <= 1) CoreResolvedType.NORMAL else CoreResolvedType.PROXYCHAIN
-                Pair(chainEntries, type)
+            EConfigType.POLICYGROUP -> {
+                val members = resolvePolicyGroupEntries(entry)
+                if (members.isEmpty()) {
+                    error("Policy group '${entry.profile.remarks}' has no valid outbounds")
+                }
+                Pair(members, CoreResolvedType.POLICYGROUP)
             }
 
+            EConfigType.PROXYCHAIN -> Pair(
+                resolveProxyChainEntries(entry),
+                CoreResolvedType.PROXYCHAIN,
+            )
+
             else -> {
-                val chainEntries = resolveProxyChainEntriesFromGroup(entry)
+                // A routing rule bound to a normal node stays single-hop, even when that node's
+                // subscription uses entry/exit group chaining for the main profile.
+                val chainEntries = if (allowGroupChain) {
+                    resolveProxyChainEntriesFromGroup(entry)
+                } else {
+                    listOf(entry)
+                }
                 val type = if (chainEntries.size <= 1) CoreResolvedType.NORMAL else CoreResolvedType.PROXYCHAIN
                 Pair(chainEntries, type)
             }
@@ -96,49 +111,40 @@ object CoreConfigContextBuilder {
     }
 
     /**
-     * Collect and resolve non-builtin routing targets from enabled rules.
-     *
-     * Invalid or empty targets are skipped and handled by fallback logic later.
+     * Resolve non-builtin routing targets from enabled rules.
+     * Missing, duplicate or invalid targets fail explicitly instead of falling back to proxy.
      */
     private fun resolveRoutingOutbounds(): List<CoreConfigContext.ResolvedOutbound> {
         val rulesetItems = MmkvManager.decodeRoutingRulesets() ?: return emptyList()
         val resolvedOutbounds = mutableListOf<CoreConfigContext.ResolvedOutbound>()
-        val processedTags = mutableSetOf<String>()
 
-        try {
-            rulesetItems
-                .filter { it.enabled }
-                .mapNotNull { it.outboundTag.takeIf { tag -> tag.isNotBlank() } }
-                .filter { tag -> tag !in AppConfig.BUILTIN_OUTBOUND_TAGS }
-                .distinct()
-                .forEach { tag ->
-                    if (tag in processedTags) {
-                        return@forEach
-                    }
-                    processedTags.add(tag)
-
-                    try {
-                        val entry = SettingsManager.getProfileEntryViaRemarks(tag) ?: run {
-                            LogUtil.w(AppConfig.TAG, "Routing tag '$tag' has no matching profile — will fall back to proxy at routing time")
-                            return@forEach
-                        }
-                        val resolvedOutbound = resolveOutbound(tag, entry) ?: run {
-                            LogUtil.w(AppConfig.TAG, "Cannot use CUSTOM profile as routing outbound for tag '$tag', skipping")
-                            return@forEach
-                        }
-                        if (resolvedOutbound.resolvedEntries.isEmpty()) {
-                            LogUtil.w(AppConfig.TAG, "Routing outbound '$tag' resolved to empty list, skipping")
-                            return@forEach
-                        }
-                        resolvedOutbounds.add(resolvedOutbound)
-                        LogUtil.d(AppConfig.TAG, "Resolved routing outbound: tag='$tag', type='${resolvedOutbound.resolvedType}', profiles=${resolvedOutbound.resolvedEntries.size}")
-                    } catch (e: Exception) {
-                        LogUtil.e(AppConfig.TAG, "Failed to resolve routing outbound for tag '$tag', skipping", e)
-                    }
+        rulesetItems
+            .filter { it.enabled }
+            .mapNotNull { rule -> rule.outboundTag.trim().takeIf { tag -> tag.isNotEmpty() } }
+            .filter { tag -> tag !in AppConfig.BUILTIN_OUTBOUND_TAGS }
+            .distinct()
+            .forEach { tag ->
+                val matches = SettingsManager.getProfileEntriesViaRemarks(tag)
+                if (matches.isEmpty()) {
+                    error("Outbound tag '$tag' is not available")
                 }
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to resolve routing outbounds from rulesets", e)
-        }
+                if (matches.size > 1) {
+                    error("Outbound tag '$tag' matches multiple profiles; rename duplicates")
+                }
+                val resolvedOutbound = resolveOutbound(
+                    tag = tag,
+                    entry = matches.single(),
+                    allowGroupChain = false,
+                ) ?: error("Outbound tag '$tag' is not available")
+                if (resolvedOutbound.resolvedEntries.isEmpty()) {
+                    error("Outbound tag '$tag' resolved to no valid outbounds")
+                }
+                resolvedOutbounds.add(resolvedOutbound)
+                LogUtil.d(
+                    AppConfig.TAG,
+                    "Resolved routing outbound: tag='$tag', type='${resolvedOutbound.resolvedType}', profiles=${resolvedOutbound.resolvedEntries.size}"
+                )
+            }
 
         return resolvedOutbounds
     }
@@ -170,34 +176,37 @@ object CoreConfigContextBuilder {
                     }
                 }
                 .filter { it.profile.server.isNotNullEmpty() }
-                .filter { Utils.isPureIpAddress(it.profile.server!!) || Utils.isValidUrl(it.profile.server!!) }
                 .filter { !it.profile.configType.isComplexType() }
                 .toList()
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to resolve policy group profiles for '${entry.profile.remarks}'", e)
-            return listOf(entry)
+            return emptyList()
         }
     }
 
+    // Legacy proxyChainProfiles is migrated at startup; keep this fallback until restored backups
+    // from before configVersion 4 are no longer supported.
+    @Suppress("DEPRECATION")
     private fun resolveProxyChainEntries(entry: ProfileEntry): List<ProfileEntry> {
-        val chainRemarks = entry.profile.proxyChainProfileList
-        if (chainRemarks.isNullOrEmpty()) {
-            return listOf(entry)
+        val owner = entry.profile.remarks
+        val memberRemarks = CoreProxyChainSupport.parseMemberRemarks(
+            entry.profile.proxyChainProfileList,
+            entry.profile.proxyChainProfiles,
+        )
+        val savedEntries = memberRemarks.map { remark ->
+            val matches = SettingsManager.getProfileEntriesViaRemarks(remark)
+            if (matches.size > 1) {
+                error("Proxy chain '$owner' has duplicate member name '$remark'")
+            }
+            val found = matches.singleOrNull()
+                ?: error("Proxy chain '$owner' is missing member '$remark'")
+            val reason = CoreProxyChainSupport.defaultMemberError(found.profile)
+            if (reason != null) {
+                error("Proxy chain '$owner' has invalid member '$remark': $reason")
+            }
+            found
         }
-
-        try {
-            return chainRemarks
-                .asSequence()
-                .mapNotNull { remark -> SettingsManager.getProfileEntryViaRemarks(remark) }
-                .filter { it.profile.server.isNotNullEmpty() }
-                .filter { Utils.isPureIpAddress(it.profile.server!!) || Utils.isValidUrl(it.profile.server!!) }
-                .filter { !it.profile.configType.isComplexType() }
-                .toList()
-                .reversed()
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to resolve proxy chain profiles for '${entry.profile.remarks}'", e)
-            return listOf(entry)
-        }
+        return CoreProxyChainSupport.dialerOrder(savedEntries)
     }
 
     /**
@@ -297,7 +306,7 @@ object CoreConfigContextBuilder {
             .mapNotNull { tag ->
                 SettingsManager.getProfileEntryViaRemarks(tag)
                     ?.takeUnless { it.profile.configType == EConfigType.CUSTOM || it.profile.configType == EConfigType.POLICYGROUP }
-                    ?.let { resolveOutbound(tag, it) }
+                    ?.let { resolveOutbound(tag, it, allowGroupChain = false) }
             }
             .toList()
     }

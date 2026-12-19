@@ -39,6 +39,8 @@ import com.v2ray.ang.ui.mobile.main.MainServiceEvent
 import com.v2ray.ang.ui.mobile.main.MainStatus
 import com.v2ray.ang.ui.mobile.main.MainTestRequests
 import com.v2ray.ang.ui.mobile.main.MainUiState
+import com.v2ray.ang.ui.mobile.OutboundCatalog
+import com.v2ray.ang.ui.mobile.PolicyOverview
 import com.v2ray.ang.ui.mobile.main.component.ServerGroupUiState
 import com.v2ray.ang.ui.mobile.main.component.ServerRowUiModel
 import com.v2ray.ang.ui.mobile.main.component.buildServerRowUiModel
@@ -191,6 +193,25 @@ class MainViewModel(
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    private val _policyOverview = MutableStateFlow<PolicyOverview?>(null)
+    val policyOverview: StateFlow<PolicyOverview?> = _policyOverview.asStateFlow()
+    private var policyOverviewJob: Job? = null
+
+    fun refreshPolicyOverview() {
+        policyOverviewJob?.cancel()
+        policyOverviewJob = viewModelScope.launch(ioDispatcher) {
+            try {
+                val overview = OutboundCatalog.overview()
+                ensureActive()
+                _policyOverview.value = overview
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Failed to load home policy summary", e)
+            }
+        }
+    }
+
     // ---------- Keyword filtering ----------
     private var filterJob: Job? = null
 
@@ -221,6 +242,7 @@ class MainViewModel(
         registerServiceReceiver()
         collectServiceEvents()
         setupGroupTab()
+        refreshPolicyOverview()
     }
 
     private fun collectServiceEvents() {
@@ -380,7 +402,10 @@ class MainViewModel(
     fun onAction(action: MainAction) {
         when (action) {
             MainAction.Initialize -> initialize()
-            MainAction.RefreshGroups -> setupGroupTab(forceRefresh = true)
+            MainAction.RefreshGroups -> {
+                setupGroupTab(forceRefresh = true)
+                refreshPolicyOverview()
+            }
             MainAction.TestAllServers -> testAllRealPing(true)
             MainAction.TestRealAllServers -> testAllRealPing()
             MainAction.RemoveAllServers -> removeAllServerAsync()
@@ -448,6 +473,7 @@ class MainViewModel(
                 doubleColumnDisplay = getDoubleColumnDisplay()
             )
         }
+        refreshPolicyOverview()
     }
 
     // ---------- Group & server loading ----------
@@ -872,10 +898,12 @@ class MainViewModel(
     fun updateSelectedGuid(guid: String) {
         setSelectServer(guid)
         _uiState.update { it.copy(selectedGuid = guid) }
+        refreshPolicyOverview()
     }
 
     fun refreshSelectedGuid() {
         _uiState.update { it.copy(selectedGuid = getSelectServer()) }
+        refreshPolicyOverview()
     }
 
     fun removeServerAndRefresh(guid: String) {

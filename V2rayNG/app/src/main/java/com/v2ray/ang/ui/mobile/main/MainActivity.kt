@@ -111,6 +111,11 @@ open class MainActivity : HelperBaseComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        mainViewModel.refreshPolicyOverview()
+    }
+
     @Composable
     override fun ScreenContent() {
         BackHandler { moveTaskToBack(false) }

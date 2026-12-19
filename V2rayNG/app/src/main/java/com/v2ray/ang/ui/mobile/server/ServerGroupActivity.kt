@@ -135,7 +135,16 @@ class ServerGroupActivity : BaseComponentActivity() {
         testOutbounds: Boolean,
         fallbackTag: String,
     ): Boolean {
-        if (remarks.isBlank()) {
+        val cleanRemarks = remarks.trim()
+        if (cleanRemarks.isBlank()) {
+            return false
+        }
+        if (cleanRemarks in com.v2ray.ang.AppConfig.BUILTIN_OUTBOUND_TAGS) {
+            toast(R.string.profile_remarks_reserved)
+            return false
+        }
+        if (SettingsManager.isRemarksConflict(cleanRemarks, editGuid.ifEmpty { null })) {
+            toast(R.string.profile_remarks_conflict)
             return false
         }
 
@@ -143,7 +152,7 @@ class ServerGroupActivity : BaseComponentActivity() {
             MmkvManager.decodeServerConfig(editGuid)
                 ?: ProfileItem.create(EConfigType.POLICYGROUP)
 
-        config.remarks = remarks.trim()
+        config.remarks = cleanRemarks
         config.policyGroupFilter = filter.trim()
         config.policyGroupType = typeIdx.toString()
         config.policyGroupSubscriptionId =
