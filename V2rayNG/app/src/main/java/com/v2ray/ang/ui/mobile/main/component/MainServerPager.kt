@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.lazy.LazyColumn
@@ -113,7 +114,7 @@ internal fun buildServerRowUiModel(
             ?: AngConfigManager.generateDescription(profile),
         typeDescription = serverProtocolDescription(profile),
         testDelayMillis = server.testDelayMillis,
-        subscriptionBadge = subscriptionRemarks.firstOrNull()?.toString().orEmpty(),
+        subscriptionBadge = subscriptionRemarks.trim(),
     )
 }
 
@@ -482,15 +483,17 @@ private fun ServerListItem(
                     if (row.subscriptionBadge.isNotBlank() && !doubleColumnDisplay) {
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = row.subscriptionBadge.uppercase(),
+                            text = row.subscriptionBadge,
                             fontSize = 11.sp,
-                            letterSpacing = 0.3.sp,
                             fontWeight = FontWeight.Medium,
                             color = em.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
+                                .widthIn(max = 96.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (isSelected) em.surface else em.inset)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
                 }

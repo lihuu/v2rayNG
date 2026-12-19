@@ -533,21 +533,20 @@ class MainViewModel(
     }
 
     private fun buildServerRows(groupId: String, servers: List<ServersCache>): List<ServerRowUiModel> {
-        val subscriptionRemarks = if (groupId.isEmpty()) {
-            servers.asSequence()
-                .map { it.profile.subscriptionId }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .associateWith { subscriptionId ->
-                    decodeSubscription(subscriptionId)?.remarks.orEmpty()
+        val subscriptionRemarks = servers.asSequence()
+            .map { it.profile.subscriptionId }
+            .distinct()
+            .associateWith { subscriptionId ->
+                if (subscriptionId.isBlank()) {
+                    "本地"
+                } else {
+                    decodeSubscription(subscriptionId)?.remarks?.ifBlank { "默认" } ?: "本地"
                 }
-        } else {
-            emptyMap()
-        }
+            }
         return servers.map { server ->
             buildServerRowUiModel(
                 server = server,
-                subscriptionRemarks = subscriptionRemarks[server.profile.subscriptionId].orEmpty()
+                subscriptionRemarks = subscriptionRemarks[server.profile.subscriptionId].orEmpty().ifBlank { "本地" }
             )
         }
     }

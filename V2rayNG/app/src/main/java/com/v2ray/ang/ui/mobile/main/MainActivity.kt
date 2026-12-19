@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.service.WifiGuardService
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
@@ -230,7 +231,12 @@ open class MainActivity : HelperBaseComponentActivity() {
                 putExtra("createConfigType", createConfigType)
             }
         }.apply {
-            putExtra("subscriptionId", mainViewModel.uiState.value.selectedGroupId)
+            val selectedGroup = mainViewModel.uiState.value.selectedGroupId
+            val targetSub = if (selectedGroup.isNotBlank()) MmkvManager.decodeSubscription(selectedGroup) else null
+            // Keep manual nodes, proxy chains, and custom JSON out of remote-URL subscriptions
+            // so refreshing a subscription never wipes user-created entries.
+            val safeGroupId = if (targetSub != null && targetSub.url.isNotBlank()) "" else selectedGroup
+            putExtra("subscriptionId", safeGroupId)
         }
         profileEditorLauncher.launch(intent)
     }
