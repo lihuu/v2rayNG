@@ -54,7 +54,8 @@
                 android:completionThreshold="0"
                 android:hint="@string/rule_subscription_outbound_hint"
                 android:imeOptions="actionDone"
-                android:inputType="text"
+                android:inputType="none"
+                android:maxLines="3"
                 android:paddingEnd="40dp" />
 
             <ImageButton
@@ -67,12 +68,5 @@
                 android:contentDescription="@string/rule_subscription_outbound"
                 android:src="@drawable/ic_arrow_drop_down" />
         </RelativeLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/padding_spacing_dp8"
-            android:text="@string/rule_subscription_outbound_help"
-            android:textAppearance="@style/TextAppearance.AppCompat.Caption" />
     </LinearLayout>
 </ScrollView>

@@ -96,6 +96,9 @@ class MainActivity : HelperBaseActivity(), NavigationView.OnNavigationItemSelect
 
         binding.fab.setOnClickListener { handleFabAction() }
         binding.layoutTest.setOnClickListener { handleLayoutTestClick() }
+        binding.layoutPolicyShortcut.setOnClickListener {
+            requestActivityLauncher.launch(Intent(this, RoutingSettingActivity::class.java))
+        }
 
         setupGroupTab()
         setupViewModel()
@@ -204,6 +207,21 @@ class MainActivity : HelperBaseActivity(), NavigationView.OnNavigationItemSelect
 
     override fun onResume() {
         super.onResume()
+        updatePolicySummary()
+    }
+
+    fun updatePolicySummary() {
+        val rules = MmkvManager.decodeRoutingRulesets().orEmpty()
+        val subscriptions = MmkvManager.decodeRuleSubscriptions().size
+        binding.tvPolicyDefault.text = getString(
+            R.string.home_policy_summary_default,
+            PolicySummary.defaultText(this),
+        )
+        binding.tvPolicySummary.text = getString(
+            R.string.home_policy_summary,
+            rules.size,
+            subscriptions,
+        )
     }
 
     override fun onPause() {

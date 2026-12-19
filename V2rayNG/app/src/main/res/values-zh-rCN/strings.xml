@@ -337,8 +337,8 @@
     <string name="rule_subscription_name">名称</string>
     <string name="rule_subscription_url">HTTPS 规则地址</string>
     <string name="rule_subscription_outbound">本机出口</string>
-    <string name="rule_subscription_outbound_hint">direct / proxy / block / 已有节点或策略组名称</string>
-    <string name="rule_subscription_outbound_help">规则绑定到该本机出口；出口缺失时明确报错，不会静默回退。</string>
+    <string name="rule_subscription_outbound_hint">点击选择出口</string>
+    <string name="rule_subscription_outbound_help">出口缺失时会报错，不会回退。</string>
     <string name="rule_subscription_refresh">刷新</string>
     <string name="rule_subscription_delete">删除订阅</string>
     <string name="rule_subscription_source">来源：%1$s</string>
@@ -369,7 +369,10 @@
     <string name="routing_settings_import_rulesets_from_qrcode">从 QRcode 导入规则集</string>
     <string name="routing_settings_export_rulesets_to_clipboard">导出规则集至剪贴板</string>
     <string name="routing_settings_locked">锁定中，导入预设时不删除此规则</string>
-    <string name="routing_settings_domain">domain</string>
+    <string name="routing_settings_domain">域名</string>
+    <string name="routing_settings_domain_hint">example.com，多个用逗号分隔</string>
+    <string name="routing_settings_domain_suffix">后缀</string>
+    <string name="routing_settings_domain_exact">精确</string>
     <string name="routing_settings_ip">ip</string>
     <string name="routing_settings_process">process (包名 — 仅在使用 Xray 的 TUN、开启 routeOnly 且 Android 10+ 时可用)</string>
     <string name="routing_settings_port">port</string>
@@ -377,7 +380,7 @@
     <string name="routing_settings_protocol_tip">[http,tls,bittorrent]</string>
     <string name="routing_settings_network">network</string>
     <string name="routing_settings_network_tip">[udp|tcp]</string>
-    <string name="routing_settings_outbound_tag">outboundTag</string>
+    <string name="routing_settings_outbound_tag">规则出口</string>
 
     <string name="connection_test_pending">"检查网络连接"</string>
     <string name="connection_test_testing">"测试中…"</string>
@@ -489,5 +492,51 @@
         <item>本地</item>
         <item>WebDAV</item>
     </string-array>
+
+    <string name="home_policy_shortcut_title">分流策略</string>
+    <string name="home_policy_shortcut_summary">管理节点链、规则订阅和域名规则</string>
+    <string name="home_policy_summary_default">默认：%1$s</string>
+    <string name="home_policy_summary">规则 %1$d 条 · 订阅 %2$d 个</string>
+    <string name="home_policy_default_none">未选择节点或链</string>
+    <string name="outbound_picker_title">选择出口</string>
+    <string name="outbound_kind_direct">直连</string>
+    <string name="outbound_kind_proxy">默认代理</string>
+    <string name="outbound_kind_block">拦截</string>
+    <string name="outbound_kind_chain">节点链 · %1$s</string>
+    <string name="outbound_kind_node">单节点 · %1$s</string>
+    <string name="outbound_kind_policy_group">策略组 · %1$s</string>
+    <string name="outbound_kind_custom">自定义配置 · %1$s</string>
+    <string name="outbound_kind_missing">出口缺失 · %1$s</string>
+    <string name="outbound_kind_conflict">出口冲突 · %1$s</string>
+    <string name="outbound_kind_unavailable">出口不可用 · %1$s</string>
+    <string name="outbound_path_direct">设备 → 目标（直连）</string>
+    <string name="outbound_path_block">设备 → 拦截</string>
+    <string name="outbound_path_node">设备 → %1$s → 目标</string>
+    <string name="outbound_path_chain">设备 → %1$s → 目标</string>
+    <string name="outbound_path_policy_group">设备 → 策略组 → 目标</string>
+    <string name="outbound_path_custom">设备 → 自定义配置 → 目标</string>
+    <string name="outbound_path_default">跟随当前：%1$s</string>
+    <string name="outbound_path_missing">出口不可用，请重新选择</string>
+    <string name="outbound_path_no_selected">未选择节点</string>
+    <string name="outbound_path_unsupported">原始 JSON 不可作为规则出口</string>
+    <string name="outbound_path_conflict">多个节点同名，请重命名</string>
+    <string name="routing_settings_policy_title">分流策略</string>
+    <string name="routing_settings_policy_default_label">默认出口</string>
+    <string name="routing_settings_policy_rules_summary">规则 %1$d 条（启用 %2$d） · 订阅 %3$d 个</string>
+    <string name="routing_settings_chain_title">节点链</string>
+    <string name="routing_settings_chain_help">第 1 项为首跳，最后一项为落地。</string>
+    <string name="routing_settings_chain_empty">还没有节点链</string>
+    <string name="routing_settings_create_chain">创建节点链</string>
+    <string name="routing_settings_chain_item_title">节点链 · %1$s</string>
+    <string name="routing_settings_chain_item_hint">点击编辑</string>
+    <string name="routing_settings_add_manual_rule">添加域名规则</string>
+    <string name="routing_settings_add_manual_summary">填写域名并选择出口</string>
+    <string name="routing_settings_rule_section_hint">按顺序匹配；未命中时走默认出口。</string>
+    <string name="routing_rule_outbound_line">%1$s · %2$s</string>
+    <string name="routing_chain_title">节点链</string>
+    <string name="server_proxy_chain_order_help">第 1 项为首跳，最后一项为落地。</string>
+    <string name="profile_remarks_reserved">名称不能使用 proxy、direct 或 block</string>
+    <string name="profile_remarks_conflict">已有其他节点或链使用该名称，请重命名</string>
+    <string name="rule_subscription_policy_line">出口：%1$s · %2$s</string>
 
 </resources>

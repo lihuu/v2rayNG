@@ -343,8 +343,8 @@
     <string name="rule_subscription_name">Name</string>
     <string name="rule_subscription_url">HTTPS rule URL</string>
     <string name="rule_subscription_outbound">Local outbound</string>
-    <string name="rule_subscription_outbound_hint">direct / proxy / block / existing node or policy group name</string>
-    <string name="rule_subscription_outbound_help">Rules bind to this local outbound; missing outbounds fail explicitly instead of falling back.</string>
+    <string name="rule_subscription_outbound_hint">Tap to choose outbound</string>
+    <string name="rule_subscription_outbound_help">Missing outbounds fail instead of falling back.</string>
     <string name="rule_subscription_refresh">Refresh</string>
     <string name="rule_subscription_delete">Delete subscription</string>
     <string name="rule_subscription_source">Source: %1$s</string>
@@ -375,7 +375,10 @@
     <string name="routing_settings_import_rulesets_from_qrcode">Import ruleset from QRcode</string>
     <string name="routing_settings_export_rulesets_to_clipboard">Export ruleset to clipboard</string>
     <string name="routing_settings_locked">Locked, keep this rule when import presets</string>
-    <string name="routing_settings_domain">domain</string>
+    <string name="routing_settings_domain">Domain</string>
+    <string name="routing_settings_domain_hint">example.com, separate with commas</string>
+    <string name="routing_settings_domain_suffix">Suffix</string>
+    <string name="routing_settings_domain_exact">Exact</string>
     <string name="routing_settings_ip">ip</string>
     <string name="routing_settings_process">process (Package Name — only supported when using Xray TUN, routeOnly enabled, and Android 10+)</string>
     <string name="routing_settings_port">port</string>
@@ -383,8 +386,8 @@
     <string name="routing_settings_protocol_tip">[http,tls,bittorrent]</string>
     <string name="routing_settings_network">network</string>
     <string name="routing_settings_network_tip">[udp|tcp]</string>
-    <string name="routing_settings_outbound_tag_hint" translatable="false">proxy / direct / block / &lt;remarks&gt;</string>
-    <string name="routing_settings_outbound_tag">outboundTag</string>
+    <string name="routing_settings_outbound_tag_hint">Tap to choose default proxy / airport-only node / via-ISP chain / device direct</string>
+    <string name="routing_settings_outbound_tag">Rule outbound</string>
 
     <string name="connection_test_pending">Check Connectivity</string>
     <string name="connection_test_testing">Testing…</string>
@@ -502,5 +505,51 @@
         <item>Local</item>
         <item>WebDAV</item>
     </string-array>
+
+    <string name="home_policy_shortcut_title">Traffic policy</string>
+    <string name="home_policy_shortcut_summary">Manage node chains, rule subscriptions and domain rules</string>
+    <string name="home_policy_summary_default">Default: %1$s</string>
+    <string name="home_policy_summary">%1$d rules · %2$d subscriptions</string>
+    <string name="home_policy_default_none">No node or chain selected</string>
+    <string name="outbound_picker_title">Choose outbound</string>
+    <string name="outbound_kind_direct">Direct</string>
+    <string name="outbound_kind_proxy">Default proxy</string>
+    <string name="outbound_kind_block">Block</string>
+    <string name="outbound_kind_chain">Node chain · %1$s</string>
+    <string name="outbound_kind_node">Single node · %1$s</string>
+    <string name="outbound_kind_policy_group">Policy group · %1$s</string>
+    <string name="outbound_kind_custom">Custom config · %1$s</string>
+    <string name="outbound_kind_missing">Missing outbound · %1$s</string>
+    <string name="outbound_kind_conflict">Outbound conflict · %1$s</string>
+    <string name="outbound_kind_unavailable">Unavailable outbound · %1$s</string>
+    <string name="outbound_path_direct">Device → target (direct)</string>
+    <string name="outbound_path_block">Device → blocked</string>
+    <string name="outbound_path_node">Device → %1$s → target</string>
+    <string name="outbound_path_chain">Device → %1$s → target</string>
+    <string name="outbound_path_policy_group">Device → policy group → target</string>
+    <string name="outbound_path_custom">Device → custom config → target</string>
+    <string name="outbound_path_default">Follow current: %1$s</string>
+    <string name="outbound_path_missing">Outbound unavailable; choose again</string>
+    <string name="outbound_path_no_selected">no node selected</string>
+    <string name="outbound_path_unsupported">Raw JSON cannot be a rule outbound</string>
+    <string name="outbound_path_conflict">Multiple nodes share this name; rename them</string>
+    <string name="routing_settings_policy_title">Traffic policy</string>
+    <string name="routing_settings_policy_default_label">Default outbound</string>
+    <string name="routing_settings_policy_rules_summary">%1$d rules (%2$d enabled) · %3$d subscriptions</string>
+    <string name="routing_settings_chain_title">Node chains</string>
+    <string name="routing_settings_chain_help">First row is the first hop, last row is the landing hop.</string>
+    <string name="routing_settings_chain_empty">No node chain yet</string>
+    <string name="routing_settings_create_chain">Create node chain</string>
+    <string name="routing_settings_chain_item_title">Node chain · %1$s</string>
+    <string name="routing_settings_chain_item_hint">Tap to edit</string>
+    <string name="routing_settings_add_manual_rule">Add domain rule</string>
+    <string name="routing_settings_add_manual_summary">Enter a domain and choose an outbound</string>
+    <string name="routing_settings_rule_section_hint">Rules match in order; unmatched traffic uses the default outbound.</string>
+    <string name="routing_rule_outbound_line">%1$s · %2$s</string>
+    <string name="routing_chain_title">Node chain</string>
+    <string name="server_proxy_chain_order_help">First row is the first hop, last row is the landing hop.</string>
+    <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
+    <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="rule_subscription_policy_line">Outbound: %1$s · %2$s</string>
 
 </resources>

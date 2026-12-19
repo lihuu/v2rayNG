@@ -232,18 +232,31 @@ object SettingsManager {
     }
 
     /**
-     * Get server via remarks.
-     * @param remarks The remarks of the server.
-     * @return The ProfileItem.
+     * Get all servers matching remarks.
+     */
+    fun getServersViaRemarks(remarks: String?): List<ProfileItem> {
+        val target = remarks?.trim().orEmpty()
+        if (target.isEmpty()) {
+            return emptyList()
+        }
+        return decodeAllServerList()
+            .mapNotNull { guid -> decodeServerConfig(guid) }
+            .filter { it.remarks.trim() == target }
+    }
+
+    /**
+     * Get server via remarks only when the name uniquely identifies one profile.
      */
     fun getServerViaRemarks(remarks: String?): ProfileItem? {
-        if (remarks.isNullOrEmpty()) {
-            return null
+        return getServersViaRemarks(remarks).singleOrNull()
+    }
+
+    fun isRemarksConflict(remarks: String?, excludeGuid: String?): Boolean {
+        val target = remarks?.trim().orEmpty()
+        if (target.isEmpty()) return false
+        return decodeAllServerList().any { guid ->
+            guid != excludeGuid && decodeServerConfig(guid)?.remarks?.trim() == target
         }
-        val serverList = decodeAllServerList()
-        return serverList
-            .mapNotNull { guid -> decodeServerConfig(guid) }
-            .firstOrNull { it.remarks == remarks }
     }
 
     /**

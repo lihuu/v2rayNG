@@ -48,6 +48,13 @@
                     android:layout_height="wrap_content"
                     android:text="@string/server_proxy_chain_members"
                     android:textAppearance="@style/TextAppearance.AppCompat.Subhead" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/padding_spacing_dp8"
+                    android:text="@string/server_proxy_chain_order_help"
+                    android:textAppearance="@style/TextAppearance.AppCompat.Small" />
             </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView

@@ -96,6 +96,7 @@ class GroupServerFragment : BaseFragment<FragmentGroupServerBinding>(),
     override fun onResume() {
         super.onResume()
         mainViewModel.subscriptionIdChanged(subId)
+        ownerActivity.updatePolicySummary()
     }
 
     /**
@@ -239,6 +240,7 @@ class GroupServerFragment : BaseFragment<FragmentGroupServerBinding>(),
             val fromPosition = mainViewModel.getPosition(selected.orEmpty())
             val toPosition = mainViewModel.getPosition(guid)
             adapter.setSelectServer(fromPosition, toPosition)
+            ownerActivity.updatePolicySummary()
 
             if (mainViewModel.isRunning.value == true) {
                 ownerActivity.restartV2Ray()

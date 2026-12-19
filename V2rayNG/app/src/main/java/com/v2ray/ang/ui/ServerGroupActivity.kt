@@ -6,6 +6,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.widget.ArrayAdapter
 import androidx.appcompat.app.AlertDialog
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ActivityServerGroupBinding
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -15,6 +16,7 @@ import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
+import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.Utils
 
 class ServerGroupActivity : BaseActivity() {
@@ -80,13 +82,22 @@ class ServerGroupActivity : BaseActivity() {
      * save server config
      */
     private fun saveServer(): Boolean {
-        if (TextUtils.isEmpty(binding.etRemarks.text.toString())) {
+        val remarks = binding.etRemarks.text.toString().trim()
+        if (TextUtils.isEmpty(remarks)) {
             toast(R.string.server_lab_remarks)
+            return false
+        }
+        if (remarks in AppConfig.BUILTIN_OUTBOUND_TAGS) {
+            toast(R.string.profile_remarks_reserved)
+            return false
+        }
+        if (SettingsManager.isRemarksConflict(remarks, editGuid.ifEmpty { null })) {
+            toast(R.string.profile_remarks_conflict)
             return false
         }
 
         val config = MmkvManager.decodeServerConfig(editGuid) ?: ProfileItem.create(EConfigType.POLICYGROUP)
-        config.remarks = binding.etRemarks.text.toString().trim()
+        config.remarks = remarks
         config.policyGroupFilter = binding.etPolicyGroupFilter.text.toString().trim()
 
         config.policyGroupType = binding.spPolicyGroupType.selectedItemPosition.toString()

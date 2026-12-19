@@ -66,7 +66,7 @@ class RuleSubscriptionActivity : BaseActivity() {
 
     private fun refreshData() {
         val items = RuleSubscriptionManager.list()
-        adapter.submit(items)
+        adapter.submit(items, OutboundCatalog.snapshot())
         binding.tvEmpty.isVisible = items.isEmpty()
     }
 

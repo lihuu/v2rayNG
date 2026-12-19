@@ -3,7 +3,6 @@ package com.v2ray.ang.ui
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
-import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ItemRecyclerRuleSubscriptionBinding
 import com.v2ray.ang.dto.entities.RuleSubscriptionItem
@@ -14,10 +13,12 @@ class RuleSubscriptionRecyclerAdapter(
     private val onEdit: (RuleSubscriptionItem) -> Unit,
 ) : RecyclerView.Adapter<RuleSubscriptionRecyclerAdapter.ViewHolder>() {
     private val items = mutableListOf<RuleSubscriptionItem>()
+    private var outboundSnapshot: OutboundSnapshot = OutboundCatalog.snapshot()
 
-    fun submit(newItems: List<RuleSubscriptionItem>) {
+    fun submit(newItems: List<RuleSubscriptionItem>, snapshot: OutboundSnapshot = OutboundCatalog.snapshot()) {
         items.clear()
         items.addAll(newItems)
+        outboundSnapshot = snapshot
         notifyDataSetChanged()
     }
 
@@ -51,12 +52,12 @@ class RuleSubscriptionRecyclerAdapter(
         } else {
             context.getString(R.string.rule_subscription_count, item.ruleCount)
         }
-        holder.binding.tvPolicy.text = when (item.outboundTag) {
-            AppConfig.TAG_DIRECT -> context.getString(R.string.rule_subscription_policy_direct)
-            AppConfig.TAG_PROXY -> context.getString(R.string.rule_subscription_policy_proxy)
-            AppConfig.TAG_BLOCKED -> context.getString(R.string.rule_subscription_policy_block)
-            else -> context.getString(R.string.rule_subscription_policy_custom, item.outboundTag)
-        }
+        val display = OutboundCatalog.describe(context, item.outboundTag, outboundSnapshot)
+        holder.binding.tvPolicy.text = context.getString(
+            R.string.routing_rule_outbound_line,
+            display.title,
+            display.path,
+        )
 
         holder.binding.infoContainer.setOnClickListener { onEdit(item) }
         holder.binding.layoutEdit.setOnClickListener { onEdit(item) }

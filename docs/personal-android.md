@@ -17,7 +17,7 @@
   5. 未知流量默认代理
 - **同一应用不同域名可走不同出口**，因为规则只看流量，不看包名。
 - **按域名绑定不同节点或策略组**；后续 X 类入口可绑定本机 ISP 策略。
-- **未来支持 JMS 首跳 + 固定 ISP 末跳**。
+- **支持 JMS 首跳 + 固定 ISP 末跳，真机出口待验证**。
 - **缺失出口必须明确报错**，不允许静默回退到默认代理。
 - **规则订阅刷新安全性**：失败、空结果、仅含不支持项时保留上次有效版本；不修改其他规则、保持顺序、保留用户出口选择；不在日志中输出订阅 URL 中的凭据，也不把订阅元数据导出到无关规则导出内容。
 - **保留 FakeDNS**。FakeDNS 是核心内 DNS 拦截/映射机制，与 Android 系统 VPN 的按应用绕过（`VpnService` / per-app bypass）不是一回事：前者影响 DNS 解析与嗅探还原，后者是系统层决定哪些应用流量进入 VPN。个人客户端继续保留现有 FakeDNS 开关与配置路径。
@@ -79,7 +79,7 @@
 - 同应用多域名不同出口的端到端验证；规则仅基于流量识别。
 - 支持域名绑定不同节点或策略组；完善策略组作为规则出口的可观测性（匹配计数/最近命中）。
 - X 类入口绑定本机 ISP 策略的配置模型。
-- JMS 首跳 + 固定 ISP 末跳：配置模型、校验和显式失败提示。
+- 核验 JMS 首跳 + 固定 ISP 末跳的实际出口和失败行为。
 
 ### 第三阶段：低功耗、诊断与中文体验
 
@@ -106,3 +106,52 @@
 - Debug 构建通过：`assembleFdroidDebug`（`ABI_FILTERS=arm64-v8a`）成功产出 APK。
 - 全量单测中既有 `UtilsTest` 仍有 2 项失败（`[::1]:80` 与异常 CIDR 处理），与本次改动无关；本次新增测试全部通过。
 - 公开烟测输入（仅手工验证，不写入任何默认值或代码凭据）：`https://raw.githubusercontent.com/lihuu/Rules-For-Quantumult-X/main/Generated/GeoSite/latest/shadowrocket/twitter.list`。
+
+## 6. 第二版：分流策略 UI 与机场 → ISP 实际路由
+
+本节在保留第一版规则订阅、原始 JSON 编辑、FakeDNS、现有节点/规则订阅数据的前提下，补齐“单节点 + 机场 → ISP 链”规则出口与易用入口。
+
+### 6.1 实现要点
+
+- 核心路由真正支持 `PROXYCHAIN` 规则出口：`core/CoreProxyChainSupport.kt`、`core/CoreCustomOutboundBuilder.kt`、`core/CoreConfigContextBuilder.kt`、`core/CoreConfigManager.kt`。
+- 复用现有 `ServerProxyChainActivity` 与 `ProfileItem.proxyChainProfiles` 逗号格式；保存顺序保持“第 1 项 = 机场首跳，最后一项 = ISP 落地”，核心继续使用现有 `dialerProxy` 顺序（末尾落地节点为入口 outbound，逐级 dial 到首跳），不颠倒路径。
+- 链成员缺失、空成员、成员类型非法（原始 JSON / 策略组 / 嵌套链）、转换失败、目标标签与现有 outbound/balancer/内置标签冲突时均显式报错，不再通过 `mapNotNull` 静默缩短或跳过。
+- 规则出口为普通单节点时只追加独立 outbound，不写入 `dialerProxy`，不修改当前主代理或内置 direct/block，保证单节点不受链污染。
+- 规则出口选择改为可读选择器，不再手输后台标签：明确区分“设备直连”“单节点”“节点链”“默认代理（未知流量）”“策略组”，同时显示实际路径（设备 → … → 目标）。
+- 首页靠近连接状态新增“分流策略”快捷入口及摘要（默认出口实际路径、规则数、规则订阅数），点击进入路由设置。
+- 路由设置新增：未知流量默认出口摘要、节点链列表/创建入口、手动域名规则入口、规则订阅入口；原有规则列表、拖拽排序、启停、导入导出、域名策略保留。
+- 规则编辑与规则订阅编辑的出口字段只展示可读文字与实际路径，通过选择器选择；已有规则/节点订阅/规则订阅数据不迁移、不改写。
+- 不在日志输出订阅 URL/凭据；不新增依赖、不自动测速轮询、不加入 Tailscale/MITM。
+
+### 6.2 操作步骤（机场 → ISP 与 B 规则分流）
+
+1. 先在节点列表准备 3 个普通节点（如需要）：`机场首跳`、`ISP落地`、`普通机场B`。它们仍是现有普通节点，节点订阅刷新流程不变。
+2. 在首页选中“未知流量默认代理”的主节点或主链（例如选中 `普通机场B` 或任一普通节点）；未命中任何规则的流量继续走默认代理，不是 direct。
+3. 打开首页“分流策略”或路由设置，在“节点链”点击“创建节点链”：
+   - 第 1 行选择 `机场首跳`；
+   - 第 2 行选择 `ISP落地`（可继续追加更多跳）；
+   - 填写链名称并保存。名称不能与 `proxy/direct/block` 或其他节点/链重名；后台 outbound 标签由应用自动管理，不需要手输。
+   - 链条目会显示实际路径：`设备 → 机场首跳 → ISP落地 → 目标`。
+4. 添加域名规则或规则订阅：
+   - 点击“添加域名规则”，选择“后缀”或“精确”，填写域名（如 `domain:example.com` 或 `full:example.com`），在“规则出口”选择器中选择“节点链· 链名”；
+   - 或进入“规则订阅”，添加 HTTPS 规则地址，在“本机出口”选择同一“经 ISP”链；
+   - 再添加 B 域名规则或 B 规则订阅，在出口选择器中选择“单节点 · 普通机场B”（不要选“设备直连”）。
+5. 保存后在路由列表核对每条规则显示的可读出口与实际路径：A 为经 ISP 链，B 为仅机场单节点；未知流量仍走当前默认代理。“设备直连”仍可经过 VPN，由 Xray 直接发起连接，并不保证绕过 TUN。
+6. 如删除链中某个成员节点、名称为保留标签或名称冲突，保存/生成核心配置会明确报错，不会生成缩短后的链，也不会静默回退到默认代理。
+
+### 6.3 验证
+
+- 针对性单测：`CoreProxyChainSupportTest` 覆盖链保存顺序与 `dialerProxy` 方向（含三跳）、规则 A（链）与规则 B（单节点）出口独立且主代理不受污染、缺失/空/非法成员、转换失败、标签冲突不产生部分 outbound。
+- 构建与测试命令（在 `V2rayNG` 目录）：
+  - `JAVA_HOME=$(/usr/libexec/java_home -v 21) ./gradlew --offline :app:testFdroidDebugUnitTest --tests 'com.v2ray.ang.core.CoreProxyChainSupportTest' --tests 'com.v2ray.ang.core.CoreRoutingRuleMapperTest' --tests 'com.v2ray.ang.core.RoutingDomainInputTest' --tests 'com.v2ray.ang.handler.RuleSubscription*'`
+  - `JAVA_HOME=$(/usr/libexec/java_home -v 21) ./gradlew --offline :app:assembleFdroidDebug -PABI_FILTERS=arm64-v8a`
+- 验证结果：针对性单测通过 23 项（`CoreProxyChainSupportTest` 7、`CoreRoutingRuleMapperTest` 2、`RoutingDomainInputTest` 3、`RuleSubscriptionCoordinatorTest` 6、`RuleSubscriptionParserTest` 5），0 失败；`assembleFdroidDebug`（arm64-v8a）成功产出 APK。
+- 全量 `UtilsTest` 仍保留基线已知的两项失败；本次新增核心单测单独验证。
+
+### 6.4 收尾调整（简洁、省电、可用性）
+
+- 出口摘要快照：`OutboundCatalog.snapshot()` 每次列表刷新只读一次 MMKV，规则列表与规则订阅列表复用同一快照；首页默认出口只读取当前选中单项。节点选择/分组切换立即刷新首页摘要，默认出口与规则/订阅计数分行展示，长节点名不再挤掉规则入口。
+- 出口选择与冲突：`OutboundTagPicker` 保留可读名称和实际路径；普通节点显示为“单节点”，链显示为“节点链”，不再统一标成机场/ISP；原始 JSON 不出现在可选出口中。节点/链/自定义配置保存时显式阻止保留名和重名，改名即可恢复；同名节点不会在摘要、选择器或核心 lookup 中默认取第一个。
+- 域名输入：路由编辑增加“后缀 / 精确”选择，直接填 `example.com` 即可生成 `domain:` 或 `full:`；已有 `domain:`、`full:`、`geosite:`、`regexp:`、`keyword:`、`ext:`、`@` 等高级规则原样保留，存量规则不改写。
+- 界面与核心校验：删除重复的出口说明文字并精简提示；`CoreConfigContextBuilder` / `CoreConfigManager` 去掉不必要的原始地址格式判断，裸 IPv4、IPv6 和普通域名都可作为链/策略组成员。
+- 本次针对性单测 23 项通过，`assembleFdroidDebug`（arm64-v8a）通过；未触碰 `bench`、未提交或推送、未联网。

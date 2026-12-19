@@ -10,7 +10,6 @@ import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
-import com.v2ray.ang.util.Utils
 
 /**
  * Builds [com.v2ray.ang.dto.CoreConfigContext] from the selected profile.
@@ -92,7 +91,6 @@ object CoreConfigContextBuilder {
                     }
                 }
                 .filter { it.server.isNotNullEmpty() }
-                .filter { !Utils.isPureIpAddress(it.server!!) || Utils.isValidUrl(it.server!!) }
                 .filter { it.configType != EConfigType.CUSTOM }
                 .filter { it.configType != EConfigType.POLICYGROUP }
                 .filter { it.configType != EConfigType.PROXYCHAIN }
@@ -103,27 +101,21 @@ object CoreConfigContextBuilder {
         }
     }
 
-    /** Resolves proxy-chain members with the same filters as runtime build. */
+    /** Resolves proxy-chain members strictly and returns them in core dialer order. */
     private fun resolveProxyChainProfiles(config: ProfileItem): List<ProfileItem> {
-        if (config.proxyChainProfiles.isNullOrBlank()) {
-            return listOf(config)
-        }
-
-        try {
-            return config.proxyChainProfiles.orEmpty().split(",")
-                .asSequence()
-                .mapNotNull { remark -> SettingsManager.getServerViaRemarks(remark) }
-                .filter { it.server.isNotNullEmpty() }
-                .filter { !Utils.isPureIpAddress(it.server!!) || Utils.isValidUrl(it.server!!) }
-                .filter { it.configType != EConfigType.CUSTOM }
-                .filter { it.configType != EConfigType.POLICYGROUP }
-                .filter { it.configType != EConfigType.PROXYCHAIN }
-                .toList()
-                .reversed()
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to resolve proxy chain profiles for config '${config.remarks}'", e)
-            return listOf(config)
-        }
+        val savedMembers = CoreProxyChainSupport.resolveChainMembers(
+            chainTag = config.remarks,
+            raw = config.proxyChainProfiles,
+            lookup = { remark ->
+                val matches = SettingsManager.getServersViaRemarks(remark)
+                if (matches.size > 1) {
+                    error("Proxy chain '${config.remarks}' has duplicate member name '$remark'")
+                }
+                matches.singleOrNull()
+            },
+            validate = CoreProxyChainSupport::defaultMemberError,
+        )
+        return CoreProxyChainSupport.dialerOrder(savedMembers)
     }
 
     /**
@@ -177,15 +169,23 @@ object CoreConfigContextBuilder {
                     processedTags.add(tag)
 
                     try {
-                        val profile = SettingsManager.getServerViaRemarks(tag) ?: run {
+                        val matches = SettingsManager.getServersViaRemarks(tag)
+                        if (matches.size > 1) {
+                            error("Outbound tag '$tag' matches multiple profiles; rename duplicates")
+                        }
+                        val profile = matches.singleOrNull() ?: run {
                             return@forEach
                         }
 
                         customMap[tag] = profile
+                    } catch (e: IllegalStateException) {
+                        throw e
                     } catch (e: Exception) {
                         LogUtil.e(AppConfig.TAG, "Failed to resolve custom outbound for tag '$tag', skipping", e)
                     }
                 }
+        } catch (e: IllegalStateException) {
+            throw e
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to resolve custom outbound profiles", e)
         }

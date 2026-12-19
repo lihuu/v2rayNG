@@ -212,9 +212,10 @@ object CoreConfigManager {
 
         getInbounds(v2rayConfig)
 
-        // Build and link the whole chain directly from resolvedProfiles.
-        val chainOutbounds = resolvedProfiles.mapNotNull { profile ->
+        // Build and link the whole chain directly from resolvedProfiles (already in core dialer order).
+        val chainOutbounds = resolvedProfiles.map { profile ->
             convertProfile2Outbound(profile)
+                ?: error("Could not convert chain member '${profile.remarks}' to outbound")
         }.toMutableList()
         if (chainOutbounds.size < 2) {
             error("Proxy chain requires at least 2 valid profiles, but only ${chainOutbounds.size} found")
@@ -223,9 +224,7 @@ object CoreConfigManager {
         chainOutbounds.forEachIndexed { index, outbound ->
             outbound.tag = if (index == 0) AppConfig.TAG_PROXY else AppConfig.TAG_PROXY + index
         }
-        for (index in 0 until chainOutbounds.size - 1) {
-            chainOutbounds[index].ensureSockopt().dialerProxy = chainOutbounds[index + 1].tag
-        }
+        CoreProxyChainSupport.linkDialerProxy(chainOutbounds)
 
         // Keep built-in outbounds and place the chain before them.
         val builtinOutbounds = if (v2rayConfig.outbounds.size > 1) {
@@ -450,18 +449,31 @@ object CoreConfigManager {
      */
     private fun injectCustomOutbounds(v2rayConfig: V2rayConfig, customOutbounds: Map<String, ProfileItem>) {
         val existingTags = v2rayConfig.outbounds.mapTo(mutableSetOf()) { it.tag }
+        val balancerTags = v2rayConfig.routing.balancers.orEmpty().mapTo(mutableSetOf()) { it.tag }
 
         customOutbounds.forEach { (tag, profile) ->
-            if (tag in existingTags || v2rayConfig.routing.balancers?.any { it.tag == tag } == true) return@forEach
             if (profile.configType == EConfigType.POLICYGROUP) {
+                CoreCustomOutboundBuilder.validateTagAvailable(tag, existingTags, balancerTags)
                 injectCustomPolicyGroup(v2rayConfig, tag, profile, existingTags)
+                balancerTags.add(tag)
                 return@forEach
             }
-            val outbound = convertProfile2Outbound(profile)
-                ?: error("Could not convert profile '$tag' to outbound")
-            outbound.tag = tag
-            v2rayConfig.outbounds.add(outbound)
-            existingTags.add(tag)
+            val added = CoreCustomOutboundBuilder.appendCustomOutbound(
+                existingOutbounds = v2rayConfig.outbounds,
+                existingBalancerTags = balancerTags,
+                tag = tag,
+                profile = profile,
+                lookup = { remark ->
+                    val matches = SettingsManager.getServersViaRemarks(remark)
+                    if (matches.size > 1) {
+                        error("Proxy chain '$tag' has duplicate member name '$remark'")
+                    }
+                    matches.singleOrNull()
+                },
+                convert = { item -> convertProfile2Outbound(item) },
+                validateMember = CoreProxyChainSupport::defaultMemberError,
+            )
+            existingTags.addAll(added.map { it.tag })
             LogUtil.d(AppConfig.TAG, "Injected custom outbound: tag='$tag'")
         }
     }

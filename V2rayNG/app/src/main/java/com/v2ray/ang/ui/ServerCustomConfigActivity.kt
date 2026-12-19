@@ -18,6 +18,7 @@ import com.v2ray.ang.fmt.CustomFmt
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
+import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 
@@ -72,8 +73,17 @@ class ServerCustomConfigActivity : BaseActivity() {
      * save server config
      */
     private fun saveServer(): Boolean {
-        if (TextUtils.isEmpty(binding.etRemarks.text.toString())) {
+        val remarks = binding.etRemarks.text.toString().trim()
+        if (TextUtils.isEmpty(remarks)) {
             toast(R.string.server_lab_remarks)
+            return false
+        }
+        if (remarks in AppConfig.BUILTIN_OUTBOUND_TAGS) {
+            toast(R.string.profile_remarks_reserved)
+            return false
+        }
+        if (SettingsManager.isRemarksConflict(remarks, editGuid.ifEmpty { null })) {
+            toast(R.string.profile_remarks_conflict)
             return false
         }
 
@@ -86,9 +96,7 @@ class ServerCustomConfigActivity : BaseActivity() {
         }
 
         val config = MmkvManager.decodeServerConfig(editGuid) ?: ProfileItem.create(EConfigType.CUSTOM)
-        binding.etRemarks.text.let {
-            config.remarks = if (it.isNullOrEmpty()) profileItem?.remarks.orEmpty() else it.toString()
-        }
+        config.remarks = remarks
         config.server = profileItem?.server
         config.serverPort = profileItem?.serverPort
         config.description = AngConfigManager.generateDescription(config)

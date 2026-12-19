@@ -7,6 +7,44 @@ import com.v2ray.ang.util.JsonUtil
 /**
  * Pure mapping helpers between stored routing rulesets and core routing rules.
  */
+object RoutingDomainInput {
+    enum class MatchType {
+        SUFFIX,
+        EXACT,
+    }
+
+    fun hasExplicitRuleType(token: String): Boolean {
+        val value = token.trim()
+        if (value.isEmpty()) return false
+        return value.contains(':') || value.contains('@')
+    }
+
+    fun normalize(
+        raw: String?,
+        matchType: MatchType,
+        existing: Collection<String> = emptyList(),
+    ): List<String>? {
+        val tokens = raw.orEmpty()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return null
+
+        val existingSet = existing.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val result = LinkedHashSet<String>()
+        tokens.forEach { token ->
+            val mapped = when {
+                token in existingSet -> token
+                hasExplicitRuleType(token) -> token
+                matchType == MatchType.EXACT -> "full:$token"
+                else -> "domain:$token"
+            }
+            result.add(mapped)
+        }
+        return result.toList()
+    }
+}
+
 object CoreRoutingRuleMapper {
     fun map(item: RulesetItem): V2rayConfig.RoutingBean.RulesBean {
         return JsonUtil.fromJson(JsonUtil.toJson(item), V2rayConfig.RoutingBean.RulesBean::class.java)

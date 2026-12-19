@@ -7,6 +7,7 @@ import android.view.Menu
 import android.view.MenuItem
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -14,11 +15,13 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.contracts.BaseAdapterListener
 import com.v2ray.ang.databinding.ActivityRoutingSettingBinding
+import com.v2ray.ang.databinding.ItemRoutingChainBinding
 import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.SimpleItemTouchHelperCallback
+import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -63,12 +66,70 @@ class RoutingSettingActivity : HelperBaseActivity() {
         binding.layoutRuleSubscriptions.setOnClickListener {
             startActivity(Intent(this, RuleSubscriptionActivity::class.java))
         }
+        binding.layoutAddManualRule.setOnClickListener {
+            startActivity(Intent(this, RoutingEditActivity::class.java))
+        }
+        binding.btnCreateChain.setOnClickListener {
+            createProxyChain()
+        }
     }
 
     override fun onResume() {
         super.onResume()
         refreshData()
         updateRuleSubscriptionsSummary()
+    }
+
+    private fun updatePolicySummary(snapshot: OutboundSnapshot) {
+        binding.tvPolicyDefaultSummary.text = PolicySummary.defaultText(this, snapshot.selected)
+        binding.tvPolicyRulesSummary.text = PolicySummary.ruleSummary(this)
+    }
+
+    private fun updateChains(snapshot: OutboundSnapshot) {
+        binding.layoutChainList.removeAllViews()
+        val entries = snapshot.entries
+        val chains = entries.filter { it.profile.configType == EConfigType.PROXYCHAIN }
+        binding.tvChainEmpty.isVisible = chains.isEmpty()
+        chains.forEach { entry ->
+            val itemBinding = ItemRoutingChainBinding.inflate(
+                layoutInflater,
+                binding.layoutChainList,
+                false
+            )
+            val display = OutboundCatalog.describe(
+                context = this,
+                tag = entry.profile.remarks,
+                snapshot = snapshot,
+            )
+            itemBinding.tvChainTitle.text = getString(
+                R.string.routing_settings_chain_item_title,
+                entry.profile.remarks
+            )
+            itemBinding.tvChainPath.text = display.path
+            itemBinding.root.setOnClickListener {
+                openChainEditor(entry)
+            }
+            binding.layoutChainList.addView(itemBinding.root)
+        }
+    }
+
+    private fun createProxyChain() {
+        val selected = OutboundCatalog.selectedProfile()
+        startActivity(
+            Intent(this, ServerProxyChainActivity::class.java)
+                .putExtra("createConfigType", EConfigType.PROXYCHAIN.value)
+                .putExtra("subscriptionId", selected?.subscriptionId.orEmpty())
+        )
+    }
+
+    private fun openChainEditor(entry: ProfileEntry) {
+        startActivity(
+            Intent(this, ServerProxyChainActivity::class.java)
+                .putExtra("guid", entry.guid)
+                .putExtra("isRunning", entry.guid == MmkvManager.getSelectServer())
+                .putExtra("createConfigType", EConfigType.PROXYCHAIN.value)
+                .putExtra("subscriptionId", entry.profile.subscriptionId)
+        )
     }
 
     private fun updateRuleSubscriptionsSummary() {
@@ -206,7 +267,11 @@ class RoutingSettingActivity : HelperBaseActivity() {
     @SuppressLint("NotifyDataSetChanged")
     fun refreshData() {
         viewModel.reload()
+        val snapshot = OutboundCatalog.snapshot()
+        adapter.updateOutboundSnapshot(snapshot)
         adapter.notifyDataSetChanged()
+        updatePolicySummary(snapshot)
+        updateChains(snapshot)
     }
 
     private inner class ActivityAdapterListener : BaseAdapterListener {

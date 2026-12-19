@@ -8,9 +8,13 @@ import com.v2ray.ang.util.HttpUtil
 object RuleSubscriptionOutbounds {
     fun availableTags(): Set<String> {
         val tags = LinkedHashSet(AppConfig.BUILTIN_OUTBOUND_TAGS)
-        MmkvManager.decodeAllServerList()
-            .mapNotNull { MmkvManager.decodeServerConfig(it)?.remarks }
-            .filter { it.isNotBlank() }
+        val profiles = MmkvManager.decodeAllServerList()
+            .mapNotNull { MmkvManager.decodeServerConfig(it) }
+            .filter { it.remarks.isNotBlank() && it.configType != com.v2ray.ang.enums.EConfigType.CUSTOM }
+        val counts = profiles.groupingBy { it.remarks.trim() }.eachCount()
+        profiles
+            .map { it.remarks.trim() }
+            .filter { it !in AppConfig.BUILTIN_OUTBOUND_TAGS && counts[it] == 1 }
             .forEach { tags.add(it) }
         return tags
     }

@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.contracts.BaseAdapterListener
+import com.v2ray.ang.core.CoreProxyChainSupport
 import com.v2ray.ang.databinding.ActivityServerProxyChainBinding
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
@@ -38,7 +39,7 @@ class ServerProxyChainActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentViewWithToolbar(binding.root, showHomeAsUp = true, title = EConfigType.PROXYCHAIN.toString())
+        setContentViewWithToolbar(binding.root, showHomeAsUp = true, title = getString(R.string.routing_chain_title))
 
         loadAvailableRemarks()
         setupRecycler()
@@ -55,18 +56,20 @@ class ServerProxyChainActivity : BaseActivity() {
     }
 
     private fun loadAvailableRemarks() {
-        allRemarks = MmkvManager.decodeAllServerList()
+        val candidateRemarks = MmkvManager.decodeAllServerList()
             .asSequence()
             .mapNotNull { guid -> MmkvManager.decodeServerConfig(guid) }
             .filter { profile ->
                 profile.configType != EConfigType.CUSTOM
                         && profile.configType != EConfigType.POLICYGROUP
                         && profile.configType != EConfigType.PROXYCHAIN
+                        && profile.server.isNullOrBlank().not()
             }
             .map { it.remarks.trim() }
             .filter { it.isNotEmpty() }
-            .distinct()
             .toList()
+        val counts = candidateRemarks.groupingBy { it }.eachCount()
+        allRemarks = candidateRemarks.filter { counts[it] == 1 }.distinct()
     }
 
     private fun setupRecycler() {
@@ -97,8 +100,17 @@ class ServerProxyChainActivity : BaseActivity() {
     }
 
     private fun saveServer(): Boolean {
-        if (TextUtils.isEmpty(binding.etRemarks.text.toString())) {
+        val remarks = binding.etRemarks.text.toString().trim()
+        if (TextUtils.isEmpty(remarks)) {
             toast(R.string.server_lab_remarks)
+            return false
+        }
+        if (remarks in AppConfig.BUILTIN_OUTBOUND_TAGS) {
+            toast(R.string.profile_remarks_reserved)
+            return false
+        }
+        if (SettingsManager.isRemarksConflict(remarks, editGuid.ifEmpty { null })) {
+            toast(R.string.profile_remarks_conflict)
             return false
         }
 
@@ -112,12 +124,14 @@ class ServerProxyChainActivity : BaseActivity() {
             return false
         }
 
+        val duplicateMembers = chainMembers.filter { SettingsManager.getServersViaRemarks(it).size > 1 }
+        if (duplicateMembers.isNotEmpty()) {
+            toast(R.string.profile_remarks_conflict)
+            return false
+        }
         val invalidMembers = chainMembers.filter { member ->
             val profile = SettingsManager.getServerViaRemarks(member)
-            profile == null
-                    || profile.configType == EConfigType.CUSTOM
-                    || profile.configType == EConfigType.POLICYGROUP
-                    || profile.configType == EConfigType.PROXYCHAIN
+            profile == null || CoreProxyChainSupport.defaultMemberError(profile) != null
         }
         if (invalidMembers.isNotEmpty()) {
             toast(getString(R.string.server_proxy_chain_members_invalid, invalidMembers.joinToString(", ")))
@@ -125,7 +139,7 @@ class ServerProxyChainActivity : BaseActivity() {
         }
 
         val config = MmkvManager.decodeServerConfig(editGuid) ?: ProfileItem.create(EConfigType.PROXYCHAIN)
-        config.remarks = binding.etRemarks.text.toString().trim()
+        config.remarks = remarks
         config.proxyChainProfiles = chainMembers.joinToString(",")
         config.description = chainMembers.joinToString(" -> ")
 

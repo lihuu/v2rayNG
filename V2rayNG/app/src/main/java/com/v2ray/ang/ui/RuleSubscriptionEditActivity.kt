@@ -35,12 +35,13 @@ class RuleSubscriptionEditActivity : BaseActivity() {
         OutboundTagPicker.bind(this, binding.etOutboundTag, binding.btnOutboundTagDropdown)
 
         val existing = RuleSubscriptionManager.list().firstOrNull { it.id == subscriptionId }
+        val snapshot = OutboundCatalog.snapshot()
         if (existing != null) {
             binding.etName.text = Utils.getEditable(existing.name)
             binding.etUrl.text = Utils.getEditable(existing.url)
-            binding.etOutboundTag.setText(existing.outboundTag, false)
+            OutboundTagPicker.setTag(binding.etOutboundTag, existing.outboundTag, snapshot)
         } else {
-            binding.etOutboundTag.setText(AppConfig.TAG_PROXY, false)
+            OutboundTagPicker.setTag(binding.etOutboundTag, AppConfig.TAG_PROXY, snapshot)
         }
     }
 
@@ -69,7 +70,7 @@ class RuleSubscriptionEditActivity : BaseActivity() {
         saving = true
         val name = binding.etName.text.toString()
         val url = binding.etUrl.text.toString()
-        val outboundTag = binding.etOutboundTag.text.toString()
+        val outboundTag = OutboundTagPicker.getTag(binding.etOutboundTag)
         showLoading()
         lifecycleScope.launch(Dispatchers.IO) {
             val result = if (subscriptionId.isBlank()) {

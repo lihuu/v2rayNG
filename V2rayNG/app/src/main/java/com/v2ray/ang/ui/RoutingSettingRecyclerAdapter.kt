@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
+import com.v2ray.ang.R
 import com.v2ray.ang.contracts.BaseAdapterListener
 import com.v2ray.ang.databinding.ItemRecyclerRoutingSettingBinding
 import com.v2ray.ang.helper.ItemTouchHelperAdapter
@@ -18,6 +19,12 @@ class RoutingSettingRecyclerAdapter(
 ) : RecyclerView.Adapter<RoutingSettingRecyclerAdapter.MainViewHolder>(),
     ItemTouchHelperAdapter {
 
+    private var outboundSnapshot: OutboundSnapshot = OutboundCatalog.snapshot()
+
+    fun updateOutboundSnapshot(snapshot: OutboundSnapshot) {
+        outboundSnapshot = snapshot
+    }
+
     override fun getItemCount() = viewModel.getAll().size
 
     override fun onBindViewHolder(holder: MainViewHolder, position: Int) {
@@ -26,7 +33,14 @@ class RoutingSettingRecyclerAdapter(
 
         holder.itemRoutingSettingBinding.remarks.text = ruleset.remarks
         holder.itemRoutingSettingBinding.domainIp.text = (ruleset.domain ?: ruleset.ip ?: ruleset.process ?: ruleset.port)?.toString()
-        holder.itemRoutingSettingBinding.outboundTag.text = ruleset.outboundTag
+        val context = holder.itemView.context
+        val outbound = OutboundCatalog.describe(context, ruleset.outboundTag, outboundSnapshot)
+        holder.itemRoutingSettingBinding.outboundTag.text = context.getString(
+            R.string.routing_rule_outbound_line,
+            outbound.title,
+            outbound.path,
+        )
+        holder.itemRoutingSettingBinding.outboundTag.contentDescription = outbound.summary
         holder.itemRoutingSettingBinding.chkEnable.isChecked = ruleset.enabled
         holder.itemRoutingSettingBinding.imgLocked.isVisible = ruleset.locked == true
         holder.itemView.setBackgroundColor(Color.TRANSPARENT)

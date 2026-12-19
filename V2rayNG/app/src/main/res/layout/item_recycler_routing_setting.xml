@@ -58,10 +58,11 @@
 
             <TextView
                 android:id="@+id/outboundTag"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/padding_spacing_dp8"
-                android:lines="1"
+                android:ellipsize="end"
+                android:maxLines="3"
                 android:textAppearance="@style/TextAppearance.AppCompat.Small" />
 
         </LinearLayout>

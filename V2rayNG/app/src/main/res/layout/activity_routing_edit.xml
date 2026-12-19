@@ -78,9 +78,31 @@
                     android:id="@+id/et_domain"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="@string/routing_settings_tips"
+                    android:hint="@string/routing_settings_domain_hint"
                     android:inputType="textMultiLine"
                     android:maxLines="10" />
+
+                <RadioGroup
+                    android:id="@+id/rg_domain_match"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/padding_spacing_dp4"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/rb_domain_suffix"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="@string/routing_settings_domain_suffix" />
+
+                    <RadioButton
+                        android:id="@+id/rb_domain_exact"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/padding_spacing_dp16"
+                        android:text="@string/routing_settings_domain_exact" />
+                </RadioGroup>
             </LinearLayout>
 
             <LinearLayout
@@ -223,7 +245,8 @@
                         android:layout_height="wrap_content"
                         android:completionThreshold="0"
                         android:hint="@string/routing_settings_outbound_tag_hint"
-                        android:inputType="text"
+                        android:inputType="none"
+                        android:maxLines="3"
                         android:imeOptions="actionDone"
                         android:paddingEnd="40dp" />
 
@@ -238,6 +261,7 @@
                         android:src="@drawable/ic_arrow_drop_down" />
 
                 </RelativeLayout>
+
             </LinearLayout>
 
         </LinearLayout>
