@@ -22,7 +22,8 @@ A、B 是规则分类，出口由本机决定。换机场或 ISP 时只需重新
 | --- | --- | --- |
 | `master@960025cf`，2.1.8 | 现有设计、节点订阅、路由规则、按名称查找自定义节点、全局节点链、策略组、完整 Xray JSON、FakeDNS | 指定出口找不到时存在回退到默认代理的路径。缺少独立规则订阅，不能把全局链能力直接算作每条规则都可用的链 |
 | `codex/android-shared-rules@a032df82`，2.1.8 | `23f1d843` 规则订阅、`0f7d6a82` 分流与节点链、`bench/power/` 功耗工具、`docs/personal-android.md` 旧说明 | 与当前主线同源，可对照提取逻辑和测试。旧说明中的页面与分期已过时 |
-| `codex/android-policy-247@cc783d9e`，2.4.7 | `ae46ec96` 移植了规则订阅、域名匹配、节点链和策略组映射。该分支曾通过 258 项单测并在一加上冷启动 | 尚未合入当前设计所在主线。冷启动和配置单测不能证明远端出口正确，不能据此勾选下方真机验收 |
+| `codex/android-policy-247@cc783d9e`，2.4.7 | `ae46ec96` 移植了规则订阅、域名匹配、节点链和策略组映射。该分支曾通过 258 项单测并在一加上冷启动 | `cc783d9e` 的替代 UI 已放弃 |
+| `codex/android-personal-fork`（2026-12-19 集成，基于 `upstream/master@c149b06c`） | 已完成一次性上游分叉（`docs/fork-baseline.md`）；已移植 `ae46ec96` 分流/链/规则订阅逻辑与 5 组单测；已按 `DESIGN.md` 在 Compose 2.4.7 上等效移植 Emerald Minimal 四栏界面（`连接 / 节点 / 订阅 / 设置` + `OrbitalConnectButton` + 卡片化节点列表）；已新增 `DomainRulePreviewer` 域名命中预览对话框与 `RuleSubscriptionUrl` URL 路径令牌脱敏；`264/264` 单测通过；已在 OnePlus 13T 原地升级独立测试包 `com.v2ray.ang.fdroid.policytest` 并无崩溃冷启动 | 真机解锁后待完成截屏视觉复核与 A/B/DIRECT/BLOCK/默认代理五路真实出口交叉验真 |
 
 主线核对入口为 [CoreConfigContextBuilder.kt](../V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigContextBuilder.kt)、[CoreConfigManager.kt](../V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt) 和 [CoreVpnService.kt](../V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt)。分支状态来自 Git，未据此推定手机当前试用包的来源。
 

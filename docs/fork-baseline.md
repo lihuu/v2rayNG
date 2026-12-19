@@ -41,3 +41,15 @@
 
 - `:app:assembleFdroidDebug`: `BUILD SUCCESSFUL in 37s`
 - `:app:testFdroidDebugUnitTest`: `tests=233, failures=0, errors=0, skipped=0`
+
+## Integration & Verification Results (`codex/android-personal-fork`)
+
+- After integrating `ae46ec96` (layered commit `72f486a1`): `tests=258, failures=0, errors=0, skipped=0`
+- After Emerald Minimal Compose UI port + `DomainRulePreviewer` + URL path-token redaction:
+  - `:app:assembleFdroidDebug`: `BUILD SUCCESSFUL`
+  - `:app:testFdroidDebugUnitTest`: `tests=264, failures=0, errors=0, skipped=0`
+  - APK: `V2rayNG/app/build/outputs/apk/fdroid/debug/v2rayNG_2.4.7-fdroid_arm64-v8a.apk` (43 MB)
+  - SHA-256: `34f0d4977f0d4a466bc059c4b06574d1df390fffac466d4b3d7e6f9785af70ca`
+  - Package: `com.v2ray.ang.fdroid.policytest` (`versionCode=5076701`, `versionName=2.4.7`, sig `42573c5f`)
+  - OnePlus 13T (`PKX110`, `192.168.2.13:43561`): `adb install -r` **Success**, cold start alive (`PID 16311`), zero `AndroidRuntime` crashes.
+  - Phone was `Dozing` during screenshot capture; live visual screenshot check and 5-path egress verification (A chain, B single-hop, DIRECT, BLOCK, default proxy) remain pending unlock + real test nodes.
