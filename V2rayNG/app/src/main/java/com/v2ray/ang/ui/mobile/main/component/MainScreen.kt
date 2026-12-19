@@ -75,6 +75,9 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.PolicyOverview
 import com.v2ray.ang.ui.mobile.PolicySummary
 import com.v2ray.ang.ui.mobile.RuleSubscriptionActivity
+import com.v2ray.ang.ui.mobile.WifiGuardActivity
+import com.v2ray.ang.service.WifiGuardService
+import com.v2ray.ang.service.WifiGuardUiState
 import com.v2ray.ang.ui.mobile.compose.DomainPreviewDialog
 import com.v2ray.ang.ui.mobile.compose.EmeraldElevation
 import com.v2ray.ang.ui.mobile.compose.EmeraldRadii
@@ -111,6 +114,7 @@ fun MainScreen(
     val context = LocalContext.current
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val policyOverview by mainViewModel.policyOverview.collectAsStateWithLifecycle()
+    val wifiGuardState by WifiGuardService.uiState.collectAsStateWithLifecycle()
     val groups = uiState.groups
     val isLoading by mainViewModel.isLoading.collectAsStateWithLifecycle()
     val isRunning = uiState.isRunning
@@ -253,6 +257,7 @@ fun MainScreen(
                 0 -> ConnectTabContent(
                     isRunning = isRunning,
                     isTesting = uiState.isTesting,
+                    wifiGuardState = wifiGuardState,
                     sessionSeconds = sessionSeconds,
                     statusText = displayText,
                     selectedProfile = selectedProfile,
@@ -275,6 +280,7 @@ fun MainScreen(
                     groups = groups,
                     selectedGuid = selectedGuid,
                     isRunning = isRunning,
+                    wifiGuardState = wifiGuardState,
                     selectedProfile = selectedProfile,
                     selectedDelay = selectedDelay,
                     doubleColumnDisplay = doubleColumnDisplay,
@@ -327,6 +333,7 @@ fun MainScreen(
                 3 -> SettingsTabContent(
                     policyOverview = policyOverview,
                     doubleColumn = doubleColumnDisplay,
+                    wifiGuardState = wifiGuardState,
                     onToggleDoubleColumn = { enabled ->
                         MmkvManager.encodeSettings(AppConfig.PREF_DOUBLE_COLUMN_DISPLAY, enabled)
                         mainViewModel.refreshUiSettings()
@@ -388,6 +395,7 @@ fun MainScreen(
 private fun ConnectTabContent(
     isRunning: Boolean,
     isTesting: Boolean,
+    wifiGuardState: WifiGuardUiState,
     sessionSeconds: Long,
     statusText: String,
     selectedProfile: ProfileItem?,
@@ -402,6 +410,7 @@ private fun ConnectTabContent(
     onPingTest: () -> Unit,
 ) {
     val em = LocalEmeraldPalette.current
+
     val context = LocalContext.current
     val scroll = rememberScrollState()
     val isVpn = remember { SettingsManager.isVpnMode() }
@@ -423,10 +432,12 @@ private fun ConnectTabContent(
         else -> OrbitalState.IDLE
     }
 
+    val isPausedGuard = !isRunning && wifiGuardState.armed && wifiGuardState.pausedOnWifi
     val modeLabel = when {
         isRunning && isVpn && useHev -> "VPN · HevTunnel"
         isRunning && isVpn -> "VPN · 已启用"
         isRunning -> "仅代理模式"
+        isPausedGuard -> "自动守护 · 暂停中"
         isVpn -> "VPN · 就绪"
         else -> "仅代理模式"
     }
@@ -513,14 +524,22 @@ private fun ConnectTabContent(
             )
             Spacer(modifier = Modifier.height(EmeraldSpacing.xs))
             Text(
-                text = if (isRunning) "已连接" else "未连接",
+                text = when {
+                    isRunning -> "已连接"
+                    isPausedGuard -> "已待命 · 暂停中"
+                    else -> "未连接"
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 color = em.textPrimary,
             )
             Spacer(modifier = Modifier.height(2.dp))
             val delayMeta = if (selectedDelay > 0L) " · $selectedDelay ms" else ""
             Text(
-                text = if (isRunning) "$timerText$delayMeta" else "轻触按钮即可开启安全连接",
+                text = when {
+                    isRunning -> "$timerText$delayMeta"
+                    isPausedGuard -> "已连接 ${wifiGuardState.currentSsid ?: "信任 Wi-Fi"} · 离开后自动恢复"
+                    else -> "轻触按钮即可开启安全连接"
+                },
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = em.textSecondary,
             )
@@ -528,7 +547,13 @@ private fun ConnectTabContent(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(EmeraldRadii.pill))
-                    .background(if (isRunning) em.primaryPill else em.inset)
+                    .background(
+                        when {
+                            isRunning -> em.primaryPill
+                            isPausedGuard -> em.warnSoft
+                            else -> em.inset
+                        }
+                    )
                     .padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -536,14 +561,24 @@ private fun ConnectTabContent(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(if (isRunning) em.primaryText else em.textMuted),
+                        .background(
+                            when {
+                                isRunning -> em.primaryText
+                                isPausedGuard -> em.warnText
+                                else -> em.textMuted
+                            }
+                        ),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = modeLabel,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (isRunning) em.primaryText else em.textSecondary,
+                    color = when {
+                        isRunning -> em.primaryText
+                        isPausedGuard -> em.warnText
+                        else -> em.textSecondary
+                    },
                 )
             }
             Spacer(modifier = Modifier.height(EmeraldSpacing.sm))
@@ -687,6 +722,7 @@ private fun QuickActionPill(
     onClick: () -> Unit,
 ) {
     val em = LocalEmeraldPalette.current
+
     Surface(
         modifier = modifier.height(40.dp).clickable(onClick = onClick),
         shape = RoundedCornerShape(EmeraldRadii.pill),
@@ -711,6 +747,7 @@ private fun NodesTabContent(
     groups: List<com.v2ray.ang.dto.GroupMapItem>,
     selectedGuid: String?,
     isRunning: Boolean,
+    wifiGuardState: WifiGuardUiState,
     selectedProfile: ProfileItem?,
     selectedDelay: Long,
     doubleColumnDisplay: Boolean,
@@ -729,6 +766,7 @@ private fun NodesTabContent(
     onOpenConnect: () -> Unit,
 ) {
     val em = LocalEmeraldPalette.current
+
     var showImportMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     val importMenuScrollState = rememberScrollState()
@@ -966,8 +1004,17 @@ private fun NodesTabContent(
                             .background(if (isRunning) em.primaryText else em.textMuted),
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    val prefix = if (isRunning) "已连接" else "未连接"
-                    val name = selectedProfile?.remarks ?: "尚未选择节点"
+                    val isPausedGuardBar = !isRunning && wifiGuardState.armed && wifiGuardState.pausedOnWifi
+                    val prefix = when {
+                        isRunning -> "已连接"
+                        isPausedGuardBar -> "已待命"
+                        else -> "未连接"
+                    }
+                    val name = if (isPausedGuardBar) {
+                        "${wifiGuardState.currentSsid ?: "信任 Wi-Fi"} 暂停"
+                    } else {
+                        selectedProfile?.remarks ?: "尚未选择节点"
+                    }
                     val ms = if (selectedDelay > 0L) " · $selectedDelay ms" else ""
                     Text(
                         text = "$prefix · $name$ms",
@@ -1008,6 +1055,7 @@ private fun SubsTabContent(
     onUpdateAllNodes: () -> Unit,
 ) {
     val em = LocalEmeraldPalette.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1111,12 +1159,27 @@ private fun SubsTabContent(
 private fun SettingsTabContent(
     policyOverview: PolicyOverview?,
     doubleColumn: Boolean,
+    wifiGuardState: WifiGuardUiState,
     onToggleDoubleColumn: (Boolean) -> Unit,
     onOpenDomainPreview: () -> Unit,
     onOpenRuleSubs: () -> Unit,
     onNavigate: (MainDestination) -> Unit,
 ) {
     val em = LocalEmeraldPalette.current
+    val context = LocalContext.current
+    val wifiGuardEnabled = remember(wifiGuardState) { WifiGuardService.isEnabled() }
+    val wifiGuardCount = remember(wifiGuardState) { WifiGuardService.getConfiguredSsids().size }
+    val wifiGuardMissingPerm = remember(wifiGuardState) {
+        wifiGuardEnabled && (!WifiGuardService.hasFineLocationPermission(context) || !WifiGuardService.hasBackgroundLocationPermission(context))
+    }
+    val wifiGuardTrailing = when {
+        !wifiGuardEnabled -> "未开启"
+        wifiGuardMissingPerm -> "需位置权限"
+        wifiGuardState.pausedOnWifi -> "暂停中"
+        wifiGuardCount > 0 -> "已配 $wifiGuardCount 个"
+        else -> "待添加"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1175,6 +1238,13 @@ private fun SettingsTabContent(
 
         SettingsSectionLabel("连接与外观")
         SettingsCardGroup {
+            SettingsCardRow(
+                R.drawable.ic_wifi_guard_24dp,
+                "Wi-Fi 自动暂停",
+                wifiGuardTrailing,
+                onClick = { context.startActivity(Intent(context, WifiGuardActivity::class.java)) },
+            )
+            SettingsCardDivider()
             SettingsCardRow(R.drawable.ic_settings_24dp, "核心、DNS 与主题设置", null, onClick = { onNavigate(MainDestination.Settings) })
             SettingsCardDivider()
             Row(
@@ -1214,6 +1284,7 @@ private fun SettingsTabContent(
 @Composable
 private fun SettingsSectionLabel(text: String) {
     val em = LocalEmeraldPalette.current
+
     Text(
         text = text,
         fontSize = 12.sp,
@@ -1226,6 +1297,7 @@ private fun SettingsSectionLabel(text: String) {
 @Composable
 private fun SettingsCardGroup(content: @Composable () -> Unit) {
     val em = LocalEmeraldPalette.current
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -1253,6 +1325,7 @@ private fun SettingsCardRow(
     onClick: () -> Unit,
 ) {
     val em = LocalEmeraldPalette.current
+
     Row(
         modifier = Modifier
             .fillMaxWidth()

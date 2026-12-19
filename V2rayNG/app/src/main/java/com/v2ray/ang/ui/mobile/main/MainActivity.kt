@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.service.WifiGuardService
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.enums.PermissionType
@@ -174,8 +175,8 @@ open class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun handleFabAction() {
-        if (mainViewModel.uiState.value.isRunning) {
-            LauncherManager.stopService(this)
+        if (mainViewModel.uiState.value.isRunning || WifiGuardService.isArmed()) {
+            WifiGuardService.disarm(this, stopVpn = true)
         } else {
             requestServiceStart()
         }
@@ -205,7 +206,11 @@ open class MainActivity : HelperBaseComponentActivity() {
         ) {
             checkAndRequestPermission(PermissionType.ACCESS_LOCAL_NETWORK) {}
         }
-        LauncherManager.startService(this)
+        if (WifiGuardService.isConfiguredAndActive()) {
+            WifiGuardService.armAndEvaluate(this)
+        } else {
+            LauncherManager.startService(this)
+        }
     }
 
     private fun importManually(createConfigType: Int) {
