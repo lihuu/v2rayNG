@@ -93,6 +93,7 @@ fun AboutScreen(
                 SettingsMenuItem(
                     icon = painterResource(R.drawable.ic_source_code_24dp),
                     title = stringResource(R.string.title_source_code),
+                    subtitle = "github.com/lihuu/v2rayNG",
                     onClick = { viewModel.openSourceCodeUrl(context) }
                 )
                 EmeraldCardDivider()
@@ -106,18 +107,6 @@ fun AboutScreen(
                     icon = painterResource(R.drawable.ic_translate_24dp),
                     title = stringResource(R.string.title_translators),
                     onClick = onTranslatorsClick
-                )
-                EmeraldCardDivider()
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_feedback_24dp),
-                    title = stringResource(R.string.title_pref_feedback),
-                    onClick = { viewModel.openIssuesUrl(context) }
-                )
-                EmeraldCardDivider()
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_telegram_24dp),
-                    title = stringResource(R.string.title_tg_channel),
-                    onClick = { viewModel.openTelegramChannelUrl(context) }
                 )
                 EmeraldCardDivider()
                 SettingsMenuItem(
