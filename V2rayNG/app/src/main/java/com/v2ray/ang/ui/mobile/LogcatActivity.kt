@@ -41,6 +41,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.v2ray.ang.R
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.ItemDivider
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsBottomPadding
@@ -118,6 +119,7 @@ fun LogcatScreen(
     val listState = rememberLazyListState()
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(

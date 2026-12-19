@@ -48,6 +48,7 @@ import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.mobile.compose.FormTextField
@@ -239,6 +240,7 @@ fun ProxyChainScreen(
     }
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(

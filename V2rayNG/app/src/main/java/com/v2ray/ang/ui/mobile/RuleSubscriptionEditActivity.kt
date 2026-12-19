@@ -33,6 +33,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.RuleSubscriptionItem
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.mobile.compose.FormTextField
@@ -85,6 +86,7 @@ fun RuleSubscriptionEditScreen(
 ) {
     if (state.loading) {
         Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
             contentWindowInsets = WindowInsets(0),
             topBar = {
                 AppTopBar(
@@ -138,6 +140,7 @@ private fun RuleSubscriptionEditScaffold(
     val scrollState = rememberScrollState()
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
