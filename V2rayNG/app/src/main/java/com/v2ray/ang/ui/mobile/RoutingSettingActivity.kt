@@ -53,6 +53,7 @@ import com.v2ray.ang.helper.QRCodeScanContract
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
 import com.v2ray.ang.ui.mobile.compose.AppDropdownMenuItems
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
+import com.v2ray.ang.ui.mobile.compose.DomainPreviewDialog
 import com.v2ray.ang.ui.mobile.compose.ItemDivider
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsBottomPadding
 import com.v2ray.ang.ui.mobile.compose.PreferenceGroupHeader
@@ -156,7 +157,17 @@ fun RoutingSettingScreen(
     val overview by viewModel.policyOverview.collectAsStateWithLifecycle()
     var showMenu by remember { mutableStateOf(false) }
     var showPresetDialog by remember { mutableStateOf(false) }
+    var showDomainPreview by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    if (showDomainPreview) {
+        val defaultLabel = overview?.snapshot?.selected?.remarks?.ifBlank { "proxy" } ?: "proxy"
+        DomainPreviewDialog(
+            rulesets = rulesets,
+            defaultOutboundLabel = defaultLabel,
+            onDismiss = { showDomainPreview = false },
+        )
+    }
 
     val domainStrategies = stringArrayResource(R.array.routing_domain_strategy).toList()
     val lazyListState = rememberLazyListState()
@@ -220,6 +231,14 @@ fun RoutingSettingScreen(
                 item(key = "policy_overview") {
                     PolicyOverviewCard(overview = current)
                 }
+            }
+            item(key = "domain_preview_entry") {
+                SettingsMenuItem(
+                    icon = painterResource(R.drawable.ic_search_24dp),
+                    title = "域名分流预览",
+                    subtitle = "输入域名预测首次命中规则与出口（精确 / 后缀边界 / 默认代理）",
+                    onClick = { showDomainPreview = true },
+                )
             }
             item(key = "rule_subscriptions_entry") {
                 SettingsMenuItem(
