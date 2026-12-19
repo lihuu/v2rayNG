@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bottom navigation -->
+    <string name="em_nav_connect">连接</string>
+    <string name="em_nav_nodes">节点</string>
+    <string name="em_nav_subs">订阅</string>
+    <string name="em_nav_settings">设置</string>
+
+    <!-- Home connect -->
+    <string name="em_state_connected">已连接</string>
+    <string name="em_state_disconnected">未连接</string>
+    <string name="em_state_connecting">连接中…</string>
+    <string name="em_standby_hint">轻触按钮即可开启安全连接</string>
+    <string name="em_mode_ready_vpn">VPN · 就绪</string>
+    <string name="em_mode_active_vpn_hev">VPN · HevTunnel</string>
+    <string name="em_mode_active_vpn">VPN · 已启用</string>
+    <string name="em_mode_proxy_only">仅代理模式</string>
+    <string name="em_switch_node">切换</string>
+    <string name="em_no_node_selected">尚未选择节点</string>
+    <string name="em_tap_to_select_node">点击前往节点列表选择</string>
+    <string name="em_metric_latency">真连接延迟</string>
+    <string name="em_metric_nodes">可用节点</string>
+    <string name="em_metric_routing">当前分流</string>
+    <string name="em_metric_last_session">核心状态</string>
+    <string name="em_tap_to_test">轻触测速</string>
+    <string name="em_routing_default">规则已加载</string>
+    <string name="em_routing_bypass_cn">绕过大陆</string>
+    <string name="em_routing_global">全局代理</string>
+    <string name="em_routing_direct">仅直连</string>
+    <string name="em_action_per_app">分应用代理</string>
+    <string name="em_action_routing">路由规则</string>
+    <string name="em_action_ping_test">延迟测试</string>
+    <string name="em_action_test_all">测速</string>
+    <string name="em_action_update_all">全部更新</string>
+    <string name="em_action_update">更新</string>
+
+    <!-- Nodes -->
+    <string name="em_nodes_count_format">%1$d</string>
+    <string name="em_nodes_sort_hint">长按节点可拖动排序</string>
+    <string name="em_latency_timeout">超时</string>
+    <string name="em_latency_untested">未测</string>
+    <string name="em_mini_connected">已连接</string>
+    <string name="em_mini_disconnected">未连接</string>
+
+    <!-- Config editor -->
+    <string name="em_section_basic">基础信息</string>
+    <string name="em_section_transport">传输协议</string>
+    <string name="em_section_security">安全与 TLS</string>
+
+    <!-- Subscriptions -->
+    <string name="em_subs_summary">共 %1$d 个订阅 · %2$d 个节点</string>
+    <string name="em_subs_auto_hint">管理订阅分组与一键更新节点</string>
+    <string name="em_subs_local_group">本地分组</string>
+    <string name="em_subs_local_desc">手动导入节点，不随订阅更新</string>
+    <string name="em_subs_node_count">%1$d 节点</string>
+
+    <!-- Settings -->
+    <string name="em_core_banner_title">核心就绪 · 查看实时运行日志</string>
+    <string name="em_core_banner_action">日志</string>
+    <string name="em_group_routing">路由与代理</string>
+    <string name="em_group_core">连接与核心</string>
+    <string name="em_group_appearance">外观与体验</string>
+    <string name="em_group_system">工具与系统</string>
+    <string name="em_setting_dns_ipv6">DNS 与 IPv6</string>
+    <string name="em_setting_advanced_core">高级核心选项</string>
+    <string name="em_setting_advanced_core_desc">嗅探、Mux 多路复用、分片与隧道参数</string>
+    <string name="em_setting_lan_share">局域网共享代理</string>
+    <string name="em_setting_show_speed">显示实时网速</string>
+    <string name="em_setting_double_column">双列节点卡片</string>
+    <string name="em_setting_theme">外观主题与语言</string>
+    <string name="em_routing_hint">拖动规则可调整匹配优先级，点击规则进行编辑。</string>
+    <string name="em_routing_enabled_count">%1$d 条启用</string>
+</resources>

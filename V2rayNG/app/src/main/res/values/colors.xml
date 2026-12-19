@@ -1,57 +1,88 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPing">#009966</color>
-    <color name="colorPingRed">#FF0099</color>
-    <color name="colorConfigType">#f97910</color>
+    <!-- Legacy & semantic status colors -->
+    <color name="colorPing">#059669</color>
+    <color name="colorPingWarn">#D97706</color>
+    <color name="colorPingRed">#E11D48</color>
+    <color name="colorConfigType">#334155</color>
     <color name="colorWhite">#FFFFFF</color>
-    <color name="color_fab_active">#f97910</color>
-    <color name="color_fab_inactive">#9C9C9C</color>
-    <color name="divider_color_light">#E0E0E0</color>
-    <color name="colorIndicator">@color/md_theme_primary</color>
+    <color name="color_fab_active">#059669</color>
+    <color name="color_fab_inactive">#94A3B8</color>
+    <color name="divider_color_light">#E5EBE8</color>
+    <color name="colorIndicator">#059669</color>
 
-    <!-- Primary colors - main tone: black -->
-    <color name="md_theme_primary">#000000</color>
+    <!-- Emerald Minimal Utility Tokens (Light) -->
+    <color name="em_canvas">#F4F7F6</color>
+    <color name="em_surface">#FFFFFF</color>
+    <color name="em_surface_inset">#EEF3F1</color>
+    <color name="em_border">#E5EBE8</color>
+    <color name="em_divider">#EEF3F1</color>
+
+    <color name="em_primary">#059669</color>
+    <color name="em_primary_glow">#10B981</color>
+    <color name="em_primary_soft">#ECFDF5</color>
+    <color name="em_primary_border">#A7F3D0</color>
+    <color name="em_primary_pill_bg">#D1FAE5</color>
+
+    <color name="em_text_primary">#0F172A</color>
+    <color name="em_text_secondary">#64748B</color>
+    <color name="em_text_muted">#94A3B8</color>
+
+    <color name="em_warn_soft">#FEF3C7</color>
+    <color name="em_warn_text">#B45309</color>
+    <color name="em_danger_soft">#FFF1F2</color>
+    <color name="em_danger_text">#E11D48</color>
+    <color name="em_dark_pill">#0F172A</color>
+    <color name="em_dark_pill_text">#FFFFFF</color>
+
+    <color name="em_halo_outer">#1410B981</color>
+    <color name="em_halo_mid">#2410B981</color>
+    <color name="em_halo_stroke">#4D10B981</color>
+    <color name="em_halo_idle_fill">#0E64748B</color>
+    <color name="em_halo_idle_stroke">#3064748B</color>
+
+    <!-- Material 3 Primary (Emerald) -->
+    <color name="md_theme_primary">#059669</color>
     <color name="md_theme_onPrimary">#FFFFFF</color>
-    <color name="md_theme_primaryContainer">#E0E0E0</color>
-    <color name="md_theme_onPrimaryContainer">#000000</color>
+    <color name="md_theme_primaryContainer">#D1FAE5</color>
+    <color name="md_theme_onPrimaryContainer">#064E3B</color>
 
-    <!-- Secondary colors - accent color: orange -->
-    <color name="md_theme_secondary">#f97910</color>
+    <!-- Material 3 Secondary (Slate) -->
+    <color name="md_theme_secondary">#0F172A</color>
     <color name="md_theme_onSecondary">#FFFFFF</color>
-    <color name="md_theme_secondaryContainer">#FFE8D6</color>
-    <color name="md_theme_onSecondaryContainer">#2B1700</color>
+    <color name="md_theme_secondaryContainer">#EEF3F1</color>
+    <color name="md_theme_onSecondaryContainer">#1E293B</color>
 
-    <!-- Tertiary colors - accent color: green -->
-    <color name="md_theme_tertiary">#009966</color>
+    <!-- Material 3 Tertiary (Luminous Mint) -->
+    <color name="md_theme_tertiary">#10B981</color>
     <color name="md_theme_onTertiary">#FFFFFF</color>
-    <color name="md_theme_tertiaryContainer">#A0F2D0</color>
-    <color name="md_theme_onTertiaryContainer">#00201A</color>
+    <color name="md_theme_tertiaryContainer">#ECFDF5</color>
+    <color name="md_theme_onTertiaryContainer">#065F46</color>
 
     <!-- Error colors -->
-    <color name="md_theme_error">#BA1A1A</color>
-    <color name="md_theme_errorContainer">#FFDAD6</color>
+    <color name="md_theme_error">#E11D48</color>
+    <color name="md_theme_errorContainer">#FFF1F2</color>
     <color name="md_theme_onError">#FFFFFF</color>
-    <color name="md_theme_onErrorContainer">#410002</color>
+    <color name="md_theme_onErrorContainer">#881337</color>
 
-    <!-- Background colors -->
-    <color name="md_theme_background">#FFFFFF</color>
-    <color name="md_theme_onBackground">#1C1B1F</color>
+    <!-- Background & Surface colors -->
+    <color name="md_theme_background">#F4F7F6</color>
+    <color name="md_theme_onBackground">#0F172A</color>
 
-    <!-- Surface colors -->
     <color name="md_theme_surface">#FFFFFF</color>
-    <color name="md_theme_onSurface">#1C1B1F</color>
-    <color name="md_theme_surfaceVariant">#E7E0EC</color>
-    <color name="md_theme_onSurfaceVariant">#49454F</color>
-    <color name="md_theme_inverseSurface">#313033</color>
-    <color name="md_theme_inverseOnSurface">#F4EFF4</color>
+    <color name="md_theme_onSurface">#0F172A</color>
+    <color name="md_theme_surfaceVariant">#EEF3F1</color>
+    <color name="md_theme_onSurfaceVariant">#64748B</color>
+    <color name="md_theme_inverseSurface">#0F172A</color>
+    <color name="md_theme_inverseOnSurface">#F8FAFC</color>
 
     <!-- Outline colors -->
-    <color name="md_theme_outline">#79747E</color>
-    <color name="md_theme_outlineVariant">#CAC4D0</color>
+    <color name="md_theme_outline">#94A3B8</color>
+    <color name="md_theme_outlineVariant">#E5EBE8</color>
 
     <!-- Other colors -->
-    <color name="md_theme_inversePrimary">#C0C0C0</color>
-    <color name="md_theme_shadow">#000000</color>
-    <color name="md_theme_surfaceTint">#000000</color>
-    <color name="md_theme_scrim">#000000</color>
+    <color name="md_theme_inversePrimary">#6EE7B7</color>
+    <color name="md_theme_shadow">#0F172A</color>
+    <color name="md_theme_surfaceTint">#059669</color>
+    <color name="md_theme_scrim">#0F172A</color>
 </resources>

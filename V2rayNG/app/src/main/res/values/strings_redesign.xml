@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bottom navigation -->
+    <string name="em_nav_connect">Connect</string>
+    <string name="em_nav_nodes">Nodes</string>
+    <string name="em_nav_subs">Subs</string>
+    <string name="em_nav_settings">Settings</string>
+
+    <!-- Home connect -->
+    <string name="em_state_connected">Connected</string>
+    <string name="em_state_disconnected">Disconnected</string>
+    <string name="em_state_connecting">Connecting…</string>
+    <string name="em_standby_hint">Tap to start a secure connection</string>
+    <string name="em_mode_ready_vpn">VPN · Ready</string>
+    <string name="em_mode_active_vpn_hev">VPN · HevTunnel</string>
+    <string name="em_mode_active_vpn">VPN · Active</string>
+    <string name="em_mode_proxy_only">Proxy Only</string>
+    <string name="em_switch_node">Switch</string>
+    <string name="em_no_node_selected">No node selected</string>
+    <string name="em_tap_to_select_node">Tap to choose a node</string>
+    <string name="em_metric_latency">Real Latency</string>
+    <string name="em_metric_nodes">Available Nodes</string>
+    <string name="em_metric_routing">Routing</string>
+    <string name="em_metric_last_session">Core Status</string>
+    <string name="em_tap_to_test">Tap to test</string>
+    <string name="em_routing_default">Rules Loaded</string>
+    <string name="em_routing_bypass_cn">Bypass CN</string>
+    <string name="em_routing_global">Global</string>
+    <string name="em_routing_direct">Direct</string>
+    <string name="em_action_per_app">Per-App</string>
+    <string name="em_action_routing">Routing</string>
+    <string name="em_action_ping_test">Ping Test</string>
+    <string name="em_action_test_all">Ping</string>
+    <string name="em_action_update_all">Update All</string>
+    <string name="em_action_update">Update</string>
+
+    <!-- Nodes -->
+    <string name="em_nodes_count_format">%1$d</string>
+    <string name="em_nodes_sort_hint">Long-press a node to reorder</string>
+    <string name="em_latency_timeout">Timeout</string>
+    <string name="em_latency_untested">—</string>
+    <string name="em_mini_connected">Connected</string>
+    <string name="em_mini_disconnected">Disconnected</string>
+
+    <!-- Config editor -->
+    <string name="em_section_basic">Basic</string>
+    <string name="em_section_transport">Transport</string>
+    <string name="em_section_security">Security &amp; TLS</string>
+
+    <!-- Subscriptions -->
+    <string name="em_subs_summary">%1$d subscriptions · %2$d nodes</string>
+    <string name="em_subs_auto_hint">Manage subscription links and pull updates</string>
+    <string name="em_subs_local_group">Local Group</string>
+    <string name="em_subs_local_desc">Manually imported nodes, not synced by URL</string>
+    <string name="em_subs_node_count">%1$d nodes</string>
+
+    <!-- Settings -->
+    <string name="em_core_banner_title">Core ready · View live logs</string>
+    <string name="em_core_banner_action">Logs</string>
+    <string name="em_group_routing">Routing &amp; Proxy</string>
+    <string name="em_group_core">Connection &amp; Core</string>
+    <string name="em_group_appearance">Appearance &amp; UX</string>
+    <string name="em_group_system">Tools &amp; System</string>
+    <string name="em_setting_dns_ipv6">DNS &amp; IPv6</string>
+    <string name="em_setting_advanced_core">Advanced Core Options</string>
+    <string name="em_setting_advanced_core_desc">Sniffing, Mux, Fragment, DNS &amp; Tunnel</string>
+    <string name="em_setting_lan_share">LAN Proxy Sharing</string>
+    <string name="em_setting_show_speed">Show Live Speed</string>
+    <string name="em_setting_double_column">Two-Column Nodes</string>
+    <string name="em_setting_theme">Theme &amp; Language</string>
+    <string name="em_routing_hint">Drag rules to reorder priority; tap a rule to edit.</string>
+    <string name="em_routing_enabled_count">%1$d enabled</string>
+</resources>

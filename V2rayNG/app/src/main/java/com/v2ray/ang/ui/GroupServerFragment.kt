@@ -71,7 +71,9 @@ class GroupServerFragment : BaseFragment<FragmentGroupServerBinding>(),
         } else {
             binding.recyclerView.layoutManager = GridLayoutManager(requireContext(), 1)
         }
-        addCustomDividerToRecyclerView(binding.recyclerView, R.drawable.custom_divider)
+        binding.recyclerView.clipToPadding = false
+        val bottomPad = (84 * resources.displayMetrics.density).toInt()
+        binding.recyclerView.setPadding(0, 4, 0, bottomPad)
         binding.recyclerView.adapter = adapter
 
         itemTouchHelper = ItemTouchHelper(SimpleItemTouchHelperCallback(adapter, allowSwipe = false))
@@ -239,6 +241,7 @@ class GroupServerFragment : BaseFragment<FragmentGroupServerBinding>(),
             val fromPosition = mainViewModel.getPosition(selected.orEmpty())
             val toPosition = mainViewModel.getPosition(guid)
             adapter.setSelectServer(fromPosition, toPosition)
+            ownerActivity.onNodeSelectionChanged()
 
             if (mainViewModel.isRunning.value == true) {
                 ownerActivity.restartV2Ray()

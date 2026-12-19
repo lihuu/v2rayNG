@@ -4,8 +4,10 @@ import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
+import com.v2ray.ang.R
 import com.v2ray.ang.contracts.BaseAdapterListener
 import com.v2ray.ang.databinding.ItemRecyclerRoutingSettingBinding
 import com.v2ray.ang.helper.ItemTouchHelperAdapter
@@ -26,7 +28,23 @@ class RoutingSettingRecyclerAdapter(
 
         holder.itemRoutingSettingBinding.remarks.text = ruleset.remarks
         holder.itemRoutingSettingBinding.domainIp.text = (ruleset.domain ?: ruleset.ip ?: ruleset.process ?: ruleset.port)?.toString()
+        val context = holder.itemView.context
+        val tag = ruleset.outboundTag.lowercase()
         holder.itemRoutingSettingBinding.outboundTag.text = ruleset.outboundTag
+        when {
+            tag.contains("block") -> {
+                holder.itemRoutingSettingBinding.outboundTag.setBackgroundResource(R.drawable.bg_pill_danger)
+                holder.itemRoutingSettingBinding.outboundTag.setTextColor(ContextCompat.getColor(context, R.color.em_danger_text))
+            }
+            tag.contains("direct") -> {
+                holder.itemRoutingSettingBinding.outboundTag.setBackgroundResource(R.drawable.bg_pill_neutral)
+                holder.itemRoutingSettingBinding.outboundTag.setTextColor(ContextCompat.getColor(context, R.color.em_text_secondary))
+            }
+            else -> {
+                holder.itemRoutingSettingBinding.outboundTag.setBackgroundResource(R.drawable.bg_pill_emerald)
+                holder.itemRoutingSettingBinding.outboundTag.setTextColor(ContextCompat.getColor(context, R.color.em_primary))
+            }
+        }
         holder.itemRoutingSettingBinding.chkEnable.isChecked = ruleset.enabled
         holder.itemRoutingSettingBinding.imgLocked.isVisible = ruleset.locked == true
         holder.itemView.setBackgroundColor(Color.TRANSPARENT)

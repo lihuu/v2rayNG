@@ -6,8 +6,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
+import com.v2ray.ang.R
 import com.v2ray.ang.contracts.BaseAdapterListener
 import com.v2ray.ang.databinding.ItemRecyclerSubSettingBinding
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.helper.ItemTouchHelperAdapter
 import com.v2ray.ang.helper.ItemTouchHelperViewHolder
 import com.v2ray.ang.util.Utils
@@ -44,11 +46,16 @@ class SubSettingRecyclerAdapter(
             viewModel.update(subId, subItem)
         }
 
+        val nodeCount = MmkvManager.decodeServerList(subId).size
+        holder.itemSubSettingBinding.tvSubCountPill.text = holder.itemView.context.getString(R.string.em_subs_node_count, nodeCount)
+
         if (TextUtils.isEmpty(subItem.url)) {
-            holder.itemSubSettingBinding.layoutUrl.visibility = View.GONE
+            holder.itemSubSettingBinding.layoutUrl.visibility = View.VISIBLE
+            holder.itemSubSettingBinding.tvUrl.text = holder.itemView.context.getString(R.string.em_subs_local_desc)
             holder.itemSubSettingBinding.layoutShare.visibility = View.INVISIBLE
             holder.itemSubSettingBinding.chkEnable.visibility = View.INVISIBLE
-            holder.itemSubSettingBinding.layoutLastUpdated.visibility = View.INVISIBLE
+            holder.itemSubSettingBinding.layoutLastUpdated.visibility = View.VISIBLE
+            holder.itemSubSettingBinding.tvLastUpdated.text = holder.itemView.context.getString(R.string.em_subs_local_group)
         } else {
             holder.itemSubSettingBinding.layoutUrl.visibility = View.VISIBLE
             holder.itemSubSettingBinding.layoutShare.visibility = View.VISIBLE

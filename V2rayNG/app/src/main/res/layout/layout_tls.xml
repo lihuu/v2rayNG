@@ -2,243 +2,223 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="@dimen/padding_spacing_dp16"
     android:orientation="vertical">
 
-    <LinearLayout
-        android:id="@+id/lay_stream_security"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
+    <TextView
+        style="@style/EmSectionLabel"
+        android:text="@string/em_section_security" />
 
-        android:orientation="vertical">
+    <LinearLayout style="@style/EmCardContainer">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_stream_security" />
-
-        <Spinner
-            android:id="@+id/sp_stream_security"
+        <LinearLayout
+            android:id="@+id/lay_stream_security"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/padding_spacing_dp8"
-            android:layout_marginBottom="@dimen/padding_spacing_dp8"
-            android:entries="@array/streamsecurityxs"
-            android:nextFocusDown="@+id/et_sni" />
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical">
 
-    </LinearLayout>
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_stream_security" />
 
-    <LinearLayout
-        android:id="@+id/lay_sni"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+            <Spinner
+                android:id="@+id/sp_stream_security"
+                style="@style/EmSpinnerField"
+                android:entries="@array/streamsecurityxs"
+                android:nextFocusDown="@+id/et_sni" />
+        </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_sni" />
-
-        <EditText
-            android:id="@+id/et_sni"
+        <LinearLayout
+            android:id="@+id/lay_sni"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text"
-            android:nextFocusDown="@+id/sp_stream_fingerprint" />
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical">
 
-    </LinearLayout>
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_sni" />
 
-    <LinearLayout
-        android:id="@+id/lay_stream_fingerprint"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+            <EditText
+                android:id="@+id/et_sni"
+                style="@style/EmInputField"
+                android:fontFamily="monospace"
+                android:inputType="text"
+                android:nextFocusDown="@+id/sp_stream_fingerprint" />
+        </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_stream_fingerprint" />
-
-        <Spinner
-            android:id="@+id/sp_stream_fingerprint"
+        <LinearLayout
+            android:id="@+id/lay_stream_fingerprint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/padding_spacing_dp8"
-            android:layout_marginBottom="@dimen/padding_spacing_dp8"
-            android:entries="@array/streamsecurity_utls"
-            android:nextFocusDown="@+id/sp_stream_alpn" />
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical">
 
-    </LinearLayout>
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_stream_fingerprint" />
 
-    <LinearLayout
-        android:id="@+id/lay_stream_alpn"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+            <Spinner
+                android:id="@+id/sp_stream_fingerprint"
+                style="@style/EmSpinnerField"
+                android:entries="@array/streamsecurity_utls"
+                android:nextFocusDown="@+id/sp_stream_alpn" />
+        </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_stream_alpn" />
-
-        <Spinner
-            android:id="@+id/sp_stream_alpn"
+        <LinearLayout
+            android:id="@+id/lay_stream_alpn"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/padding_spacing_dp8"
-            android:layout_marginBottom="@dimen/padding_spacing_dp8"
-            android:entries="@array/streamsecurity_alpn"
-            android:nextFocusDown="@+id/sp_allow_insecure" />
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical">
 
-    </LinearLayout>
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_stream_alpn" />
 
-    <LinearLayout
-        android:id="@+id/lay_allow_insecure"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
+            <Spinner
+                android:id="@+id/sp_stream_alpn"
+                style="@style/EmSpinnerField"
+                android:entries="@array/streamsecurity_alpn"
+                android:nextFocusDown="@+id/sp_allow_insecure" />
+        </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_allow_insecure" />
-
-        <Spinner
-            android:id="@+id/sp_allow_insecure"
+        <LinearLayout
+            android:id="@+id/lay_allow_insecure"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/padding_spacing_dp8"
-            android:layout_marginBottom="@dimen/padding_spacing_dp8"
-            android:entries="@array/allowinsecures"
-            android:nextFocusDown="@+id/et_ech_config_list"/>
-    </LinearLayout>
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical">
 
-    <LinearLayout
-        android:id="@+id/lay_ech_config_list"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_allow_insecure" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_ech_config_list" />
+            <Spinner
+                android:id="@+id/sp_allow_insecure"
+                style="@style/EmSpinnerField"
+                android:entries="@array/allowinsecures"
+                android:nextFocusDown="@+id/et_ech_config_list" />
+        </LinearLayout>
 
-        <EditText
-            android:id="@+id/et_ech_config_list"
+        <LinearLayout
+            android:id="@+id/lay_public_key"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text"
-            android:nextFocusDown="@+id/et_pinned_ca256" />
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical">
 
-    </LinearLayout>
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_public_key" />
 
-    <LinearLayout
-        android:id="@+id/lay_pinned_ca256"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+            <EditText
+                android:id="@+id/et_public_key"
+                style="@style/EmInputField"
+                android:fontFamily="monospace"
+                android:inputType="text"
+                android:nextFocusDown="@+id/et_short_id" />
+        </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_pinned_ca256" />
-
-        <EditText
-            android:id="@+id/et_pinned_ca256"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text"
-            android:nextFocusDown="@+id/et_public_key" />
+            android:layout_marginBottom="14dp"
+            android:orientation="horizontal">
 
-    </LinearLayout>
+            <LinearLayout
+                android:id="@+id/lay_short_id"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="0.58"
+                android:orientation="vertical">
 
-    <LinearLayout
-        android:id="@+id/lay_public_key"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+                <TextView
+                    style="@style/EmFieldLabel"
+                    android:text="@string/server_lab_short_id" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_public_key" />
+                <EditText
+                    android:id="@+id/et_short_id"
+                    style="@style/EmInputField"
+                    android:fontFamily="monospace"
+                    android:inputType="text"
+                    android:nextFocusDown="@+id/et_spider_x" />
+            </LinearLayout>
 
-        <EditText
-            android:id="@+id/et_public_key"
+            <LinearLayout
+                android:id="@+id/lay_spider_x"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="0.42"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/EmFieldLabel"
+                    android:text="@string/server_lab_spider_x" />
+
+                <EditText
+                    android:id="@+id/et_spider_x"
+                    style="@style/EmInputField"
+                    android:fontFamily="monospace"
+                    android:inputType="text"
+                    android:nextFocusDown="@+id/et_mldsa65_verify" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/lay_ech_config_list"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text"
-            android:nextFocusDown="@+id/et_short_id" />
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical">
 
-    </LinearLayout>
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_ech_config_list" />
 
-    <LinearLayout
-        android:id="@+id/lay_short_id"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+            <EditText
+                android:id="@+id/et_ech_config_list"
+                style="@style/EmInputField"
+                android:fontFamily="monospace"
+                android:inputType="text"
+                android:nextFocusDown="@+id/et_pinned_ca256" />
+        </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_short_id" />
-
-        <EditText
-            android:id="@+id/et_short_id"
+        <LinearLayout
+            android:id="@+id/lay_pinned_ca256"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text"
-            android:nextFocusDown="@+id/et_spider_x" />
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical">
 
-    </LinearLayout>
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_pinned_ca256" />
 
-    <LinearLayout
-        android:id="@+id/lay_spider_x"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+            <EditText
+                android:id="@+id/et_pinned_ca256"
+                style="@style/EmInputField"
+                android:fontFamily="monospace"
+                android:inputType="text"
+                android:nextFocusDown="@+id/et_public_key" />
+        </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_spider_x" />
-
-        <EditText
-            android:id="@+id/et_spider_x"
+        <LinearLayout
+            android:id="@+id/lay_mldsa65_verify"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="text"
-            android:nextFocusDown="@+id/et_mldsa65_verify" />
+            android:orientation="vertical">
 
-    </LinearLayout>
+            <TextView
+                style="@style/EmFieldLabel"
+                android:text="@string/server_lab_mldsa65_verify" />
 
-    <LinearLayout
-        android:id="@+id/lay_mldsa65_verify"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_mldsa65_verify" />
-
-        <EditText
-            android:id="@+id/et_mldsa65_verify"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:inputType="text" />
-
+            <EditText
+                android:id="@+id/et_mldsa65_verify"
+                style="@style/EmInputField"
+                android:fontFamily="monospace"
+                android:inputType="text" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

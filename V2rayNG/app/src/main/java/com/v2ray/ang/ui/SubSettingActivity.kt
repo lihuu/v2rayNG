@@ -48,7 +48,9 @@ class SubSettingActivity : BaseActivity() {
 
         binding.recyclerView.setHasFixedSize(true)
         binding.recyclerView.layoutManager = LinearLayoutManager(this)
-        addCustomDividerToRecyclerView(binding.recyclerView, this, R.drawable.custom_divider)
+        binding.recyclerView.clipToPadding = false
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        binding.recyclerView.setPadding(pad, pad / 2, pad, pad)
         binding.recyclerView.adapter = adapter
 
         mItemTouchHelper = ItemTouchHelper(SimpleItemTouchHelperCallback(adapter))

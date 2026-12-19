@@ -4,72 +4,64 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/title_server"
-            android:textAppearance="@style/TextAppearance.AppCompat.Subhead" />
-    </LinearLayout>
+    <TextView
+        style="@style/EmSectionLabel"
+        android:layout_marginTop="4dp"
+        android:text="@string/em_section_basic" />
 
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
+        style="@style/EmCardContainer">
 
         <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            style="@style/EmFieldLabel"
             android:text="@string/server_lab_remarks" />
 
         <EditText
             android:id="@+id/et_remarks"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            style="@style/EmInputField"
             android:inputType="text" />
 
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
-
-        <TextView
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/server_lab_address3" />
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
 
-        <EditText
-            android:id="@+id/et_address"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:inputType="text" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="0.7"
+                android:orientation="vertical">
 
+                <TextView
+                    style="@style/EmFieldLabel"
+                    android:text="@string/server_lab_address3" />
+
+                <EditText
+                    android:id="@+id/et_address"
+                    style="@style/EmInputField"
+                    android:fontFamily="monospace"
+                    android:inputType="text" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="0.3"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/EmFieldLabel"
+                    android:text="@string/server_lab_port3" />
+
+                <EditText
+                    android:id="@+id/et_port"
+                    style="@style/EmInputField"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:inputType="number" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/padding_spacing_dp16"
-        android:orientation="vertical">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_lab_port3" />
-
-        <EditText
-            android:id="@+id/et_port"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:inputType="number" />
-    </LinearLayout>
-
 </LinearLayout>

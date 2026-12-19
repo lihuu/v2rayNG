@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/em_canvas"
     android:fitsSystemWindows="true"
     tools:context=".ui.ServerActivity">
 
@@ -10,47 +11,32 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="@dimen/padding_spacing_dp16">
+        android:padding="16dp">
 
         <include layout="@layout/layout_address_port" />
 
         <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/padding_spacing_dp16"
-            android:orientation="vertical">
+            style="@style/EmCardContainer"
+            android:layout_marginTop="12dp">
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                style="@style/EmFieldLabel"
                 android:text="@string/server_lab_id3" />
 
             <EditText
                 android:id="@+id/et_id"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                style="@style/EmInputField"
+                android:fontFamily="monospace"
                 android:inputType="text" />
 
-        </LinearLayout>
-
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/padding_spacing_dp16"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                style="@style/EmFieldLabel"
+                android:layout_marginTop="14dp"
                 android:text="@string/server_lab_security3" />
 
             <Spinner
                 android:id="@+id/sp_security"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/padding_spacing_dp8"
-                android:layout_marginBottom="@dimen/padding_spacing_dp8"
+                style="@style/EmSpinnerField"
                 android:entries="@array/ss_securitys" />
         </LinearLayout>
 
@@ -58,12 +44,8 @@
 
         <include layout="@layout/layout_tls" />
 
-        <LinearLayout
+        <Space
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/padding_spacing_dp16"
-            android:layout_marginBottom="@dimen/padding_spacing_dp16"
-            android:orientation="vertical" />
-
+            android:layout_height="24dp" />
     </LinearLayout>
 </ScrollView>

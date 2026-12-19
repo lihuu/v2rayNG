@@ -19,6 +19,7 @@ import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.helper.ItemTouchHelperAdapter
 import com.v2ray.ang.helper.ItemTouchHelperViewHolder
+import com.v2ray.ang.ui.widget.RegionBadgeHelper
 import com.v2ray.ang.viewmodel.MainViewModel
 import java.util.Collections
 
@@ -55,58 +56,58 @@ class MainRecyclerAdapter(
 
             holder.itemView.setBackgroundColor(Color.TRANSPARENT)
 
-            //Name address
+            // Name, region badge, address, protocol pill
             holder.itemMainBinding.tvName.text = profile.remarks
+            holder.itemMainBinding.tvRegionBadge.text = RegionBadgeHelper.extractBadge(profile.remarks)
             holder.itemMainBinding.tvStatistics.text = getAddress(profile)
             holder.itemMainBinding.tvType.text = profile.configType.name
 
-            //TestResult
+            // Latency pill styling
             val aff = MmkvManager.decodeServerAffiliationInfo(guid)
-            holder.itemMainBinding.tvTestResult.text = aff?.getTestDelayString().orEmpty()
-            if ((aff?.testDelayMillis ?: 0L) < 0L) {
-                holder.itemMainBinding.tvTestResult.setTextColor(ContextCompat.getColor(context, R.color.colorPingRed))
-            } else {
-                holder.itemMainBinding.tvTestResult.setTextColor(ContextCompat.getColor(context, R.color.colorPing))
+            val delayMs = aff?.testDelayMillis ?: 0L
+            val delayStr = aff?.getTestDelayString().orEmpty()
+            when {
+                delayMs > 0L -> {
+                    holder.itemMainBinding.tvTestResult.text = delayStr.ifEmpty { "${delayMs} ms" }
+                    holder.itemMainBinding.tvTestResult.visibility = View.VISIBLE
+                    if (delayMs < 150L) {
+                        holder.itemMainBinding.tvTestResult.setBackgroundResource(R.drawable.bg_pill_emerald)
+                        holder.itemMainBinding.tvTestResult.setTextColor(ContextCompat.getColor(context, R.color.em_primary))
+                    } else {
+                        holder.itemMainBinding.tvTestResult.setBackgroundResource(R.drawable.bg_pill_warn)
+                        holder.itemMainBinding.tvTestResult.setTextColor(ContextCompat.getColor(context, R.color.em_warn_text))
+                    }
+                }
+                delayMs < 0L -> {
+                    holder.itemMainBinding.tvTestResult.text = context.getString(R.string.em_latency_timeout)
+                    holder.itemMainBinding.tvTestResult.visibility = View.VISIBLE
+                    holder.itemMainBinding.tvTestResult.setBackgroundResource(R.drawable.bg_pill_danger)
+                    holder.itemMainBinding.tvTestResult.setTextColor(ContextCompat.getColor(context, R.color.em_danger_text))
+                }
+                else -> {
+                    holder.itemMainBinding.tvTestResult.text = context.getString(R.string.em_latency_untested)
+                    holder.itemMainBinding.tvTestResult.visibility = View.VISIBLE
+                    holder.itemMainBinding.tvTestResult.setBackgroundResource(R.drawable.bg_pill_neutral)
+                    holder.itemMainBinding.tvTestResult.setTextColor(ContextCompat.getColor(context, R.color.em_text_muted))
+                }
             }
 
-            //layoutIndicator
-            if (guid == MmkvManager.getSelectServer()) {
-                holder.itemMainBinding.layoutIndicator.setBackgroundResource(R.color.colorIndicator)
-            } else {
-                holder.itemMainBinding.layoutIndicator.setBackgroundResource(0)
-            }
+            // Active selection card highlight
+            val isSelected = guid == MmkvManager.getSelectServer()
+            holder.itemMainBinding.infoContainer.setBackgroundResource(
+                if (isSelected) R.drawable.bg_card_selected else R.drawable.bg_card_surface
+            )
+            holder.itemMainBinding.ivSelectedCheck.visibility = if (isSelected) View.VISIBLE else View.GONE
 
-            //subscription remarks
+            // Subscription remarks pill
             val subRemarks = getSubscriptionRemarks(profile)
             holder.itemMainBinding.tvSubscription.text = subRemarks
             holder.itemMainBinding.layoutSubscription.visibility = if (subRemarks.isEmpty()) View.GONE else View.VISIBLE
 
-            //layout
-            if (doubleColumnDisplay) {
-                holder.itemMainBinding.layoutShare.visibility = View.GONE
-                holder.itemMainBinding.layoutEdit.visibility = View.GONE
-                holder.itemMainBinding.layoutRemove.visibility = View.GONE
-                holder.itemMainBinding.layoutMore.visibility = View.VISIBLE
-
-                holder.itemMainBinding.layoutMore.setOnClickListener {
-                    adapterListener?.onShare(guid, profile, position, true)
-                }
-            } else {
-                holder.itemMainBinding.layoutShare.visibility = View.VISIBLE
-                holder.itemMainBinding.layoutEdit.visibility = View.VISIBLE
-                holder.itemMainBinding.layoutRemove.visibility = View.VISIBLE
-                holder.itemMainBinding.layoutMore.visibility = View.GONE
-
-                holder.itemMainBinding.layoutShare.setOnClickListener {
-                    adapterListener?.onShare(guid, profile, position, false)
-                }
-
-                holder.itemMainBinding.layoutEdit.setOnClickListener {
-                    adapterListener?.onEdit(guid, position, profile)
-                }
-                holder.itemMainBinding.layoutRemove.setOnClickListener {
-                    adapterListener?.onRemove(guid, position)
-                }
+            // Single clean overflow menu (share / QR / clipboard / edit / delete)
+            holder.itemMainBinding.layoutMore.visibility = View.VISIBLE
+            holder.itemMainBinding.layoutMore.setOnClickListener {
+                adapterListener?.onShare(guid, profile, position, true)
             }
 
             holder.itemMainBinding.infoContainer.setOnClickListener {
