@@ -1,6 +1,5 @@
 package com.v2ray.ang.ui.mobile.main.component
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +17,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -50,18 +49,17 @@ import com.v2ray.ang.dto.entities.ServersCache
 import com.v2ray.ang.vm.MainViewModel
 import kotlinx.coroutines.flow.StateFlow
 
-private val TAB_BAR_PADDING = 3.dp
-private val TAB_SPACING = 2.dp
-private val TAB_HEIGHT = 30.dp
+private val TAB_BAR_PADDING = 4.dp
+private val TAB_SPACING = 4.dp
+private val TAB_HEIGHT = 40.dp
 private val SELECTED_TAB_MARGIN = 12.dp
 
 /**
- * Subscription group tabs: a floating rounded bar whose selected tab is a tinted pill and whose
+ * Subscription group tabs: a flat tonal strip whose selected tab uses primaryContainer and whose
  * server count is a small badge.
  *
- * While all tabs fit, they share the bar width equally (like Telegram's folder tabs); once they
- * no longer fit, they keep their natural width and the bar scrolls horizontally, keeping the
- * selected tab in view.
+ * While all tabs fit, they share the strip width equally; once they no longer fit, they keep their
+ * natural width and the strip scrolls horizontally, keeping the selected tab in view.
  */
 @Composable
 fun GroupTabBar(
@@ -73,17 +71,15 @@ fun GroupTabBar(
 ) {
     val selectedIndex = selectedTabIndex.coerceIn(0, groups.lastIndex)
     val colors = MaterialTheme.colorScheme
-    // The plain surface color equals the screen background in dark mode, so the bar needs its own tone there.
-    val dark = colors.surface.luminance() < 0.5f
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = CircleShape,
-        color = if (dark) colors.surfaceContainerHigh else colors.surface,
-        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (dark) 0.6f else 0.35f)),
-        shadowElevation = 3.dp
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         BoxWithConstraints {
             val barPaddingPx = with(LocalDensity.current) { TAB_BAR_PADDING.roundToPx() }
@@ -127,10 +123,10 @@ private fun EqualOrNaturalTabsLayout(
         if (measurables.isEmpty()) return@Layout layout(0, 0) {}
 
         val spacing = TAB_SPACING.roundToPx()
-        val tabHeight = TAB_HEIGHT.roundToPx()
+        val minTabHeight = TAB_HEIGHT.roundToPx()
         val count = measurables.size
         val gaps = spacing * (count - 1)
-        val natural = measurables.map { it.maxIntrinsicWidth(tabHeight) }
+        val natural = measurables.map { it.maxIntrinsicWidth(minTabHeight) }
         val equalShare = (availablePx - gaps) / count
 
         val widths = when {
@@ -145,12 +141,19 @@ private fun EqualOrNaturalTabsLayout(
         }
 
         val placeables = measurables.mapIndexed { i, measurable ->
-            measurable.measure(Constraints.fixed(widths[i], tabHeight))
+            measurable.measure(
+                Constraints(
+                    minWidth = widths[i],
+                    maxWidth = widths[i],
+                    minHeight = minTabHeight,
+                )
+            )
         }
-        layout(widths.sum() + gaps, tabHeight) {
+        val height = placeables.maxOfOrNull { it.height } ?: minTabHeight
+        layout(widths.sum() + gaps, height) {
             var x = 0
             placeables.forEach { placeable ->
-                placeable.placeRelative(x, 0)
+                placeable.placeRelative(x, (height - placeable.height) / 2)
                 x += placeable.width + spacing
             }
         }
@@ -188,18 +191,18 @@ private fun GroupTabItem(
         modifier = Modifier
             .bringIntoViewRequester(bringIntoView)
             .onSizeChanged { size = it }
-            .clip(CircleShape)
-            .background(if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) colors.primaryContainer else Color.Transparent)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = group.remarks,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            color = if (selected) colors.primary else colors.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
@@ -208,16 +211,16 @@ private fun GroupTabItem(
             Spacer(Modifier.width(3.dp))
             Box(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                    .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
                     .clip(CircleShape)
-                    .background(if (selected) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.55f))
-                    .padding(horizontal = 4.dp),
+                    .background(if (selected) colors.primary else colors.surfaceVariant)
+                    .padding(horizontal = 5.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = count.toString(),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                    color = if (selected) colors.onPrimary else colors.surface,
+                    color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
                     maxLines = 1
                 )
             }

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
@@ -26,7 +29,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,12 +37,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,7 +64,6 @@ import com.v2ray.ang.ui.mobile.compose.ReorderableListItem
 import com.v2ray.ang.ui.mobile.compose.SelectListDialog
 import com.v2ray.ang.ui.mobile.compose.SettingsListItem
 import com.v2ray.ang.ui.mobile.compose.SettingsMenuItem
-import com.v2ray.ang.ui.mobile.compose.colorConfigType
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.vm.RoutingSettingsViewModel
 import sh.calvin.reorderable.ReorderableItem
@@ -218,42 +221,18 @@ fun RoutingSettingScreen(
         ) {
             overview?.let { current ->
                 item(key = "policy_overview") {
-                    PolicyOverviewCard(overview = current)
+                    PolicySummaryPanel(overview = current)
                 }
             }
-            item(key = "rule_subscriptions_entry") {
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_subscriptions_24dp),
-                    title = stringResource(R.string.rule_subscription_title),
-                    subtitle = when {
-                        overview == null -> stringResource(R.string.routing_settings_rule_subscriptions_summary)
-                        overview!!.subscriptionCount > 0 -> stringResource(
-                            R.string.routing_settings_rule_subscriptions_count,
-                            overview!!.subscriptionCount
-                        )
-                        else -> stringResource(R.string.routing_settings_rule_subscriptions_summary)
-                    },
-                    onClick = onRuleSubscriptions,
-                )
-            }
-            item(key = "add_manual_rule_entry") {
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_add_24dp),
-                    title = stringResource(R.string.routing_settings_add_manual_rule),
-                    subtitle = stringResource(R.string.routing_settings_add_manual_summary),
-                    onClick = onAddRule,
+            item(key = "policy_quick_actions") {
+                PolicyQuickActions(
+                    onAddRule = onAddRule,
+                    onCreateChain = onCreateChain,
+                    onRuleSubscriptions = onRuleSubscriptions,
                 )
             }
             item(key = "chain_header") {
                 PreferenceGroupHeader(title = stringResource(R.string.routing_settings_chain_title))
-            }
-            item(key = "create_chain_entry") {
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_routing_24dp),
-                    title = stringResource(R.string.routing_settings_create_chain),
-                    subtitle = stringResource(R.string.routing_settings_chain_help),
-                    onClick = onCreateChain,
-                )
             }
             val chains = overview?.chains.orEmpty()
             if (overview != null && chains.isEmpty()) {
@@ -262,7 +241,7 @@ fun RoutingSettingScreen(
                         text = stringResource(R.string.routing_settings_chain_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -286,6 +265,7 @@ fun RoutingSettingScreen(
             }
             item(key = "domain_strategy") {
                 SettingsListItem(
+                    icon = painterResource(R.drawable.ic_translate_24dp),
                     title = stringResource(R.string.routing_settings_domain_strategy),
                     entries = domainStrategies,
                     values = domainStrategies,
@@ -294,20 +274,7 @@ fun RoutingSettingScreen(
                 )
             }
             item(key = "rule_section_header") {
-                Column(modifier = Modifier.padding(top = 8.dp)) {
-                    Text(
-                        text = stringResource(R.string.routing_settings_rule_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.routing_settings_rule_section_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                    )
-                }
+                PreferenceGroupHeader(title = stringResource(R.string.routing_settings_rule_title))
             }
 
             itemsIndexed(
@@ -334,6 +301,9 @@ fun RoutingSettingScreen(
                     ItemDivider()
                 }
             }
+            item(key = "bottom_spacer") {
+                Spacer(modifier = Modifier.height(12.dp))
+            }
         }
     }
 
@@ -352,35 +322,123 @@ fun RoutingSettingScreen(
 }
 
 @Composable
-private fun PolicyOverviewCard(overview: PolicyOverview) {
+private fun PolicySummaryPanel(overview: PolicyOverview) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = colors.primaryContainer,
+        contentColor = colors.onPrimaryContainer,
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(
                 text = stringResource(R.string.routing_settings_policy_default_label),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = colors.onPrimaryContainer.copy(alpha = 0.72f)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = PolicySummary.defaultText(context, overview.snapshot.selected),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onPrimaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = PolicySummary.routingRulesText(context, overview),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = colors.onPrimaryContainer.copy(alpha = 0.72f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun PolicyQuickActions(
+    onAddRule: () -> Unit,
+    onCreateChain: () -> Unit,
+    onRuleSubscriptions: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            QuickAction(
+                iconRes = R.drawable.ic_add_24dp,
+                label = stringResource(R.string.routing_settings_add_manual_rule),
+                onClick = onAddRule,
+                modifier = Modifier.weight(1f)
+            )
+            QuickAction(
+                iconRes = R.drawable.ic_routing_24dp,
+                label = stringResource(R.string.routing_settings_create_chain),
+                onClick = onCreateChain,
+                modifier = Modifier.weight(1f)
+            )
+            QuickAction(
+                iconRes = R.drawable.ic_subscriptions_24dp,
+                label = stringResource(R.string.rule_subscription_title),
+                onClick = onRuleSubscriptions,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickAction(
+    iconRes: Int,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = CircleShape,
+            color = colors.primaryContainer,
+            contentColor = colors.onPrimaryContainer,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -393,6 +451,7 @@ private fun RoutingRulesetItem(
     onEnabledChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val outboundText = if (snapshot != null) {
         val display = OutboundCatalog.describe(context, ruleset.outboundTag, snapshot)
         stringResource(R.string.routing_rule_outbound_line, display.title, display.path)
@@ -402,7 +461,7 @@ private fun RoutingRulesetItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -410,62 +469,62 @@ private fun RoutingRulesetItem(
                 Text(
                     text = ruleset.remarks ?: "",
                     style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (ruleset.locked == true) {
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Icon(
                         painter = painterResource(R.drawable.ic_lock_24dp),
                         contentDescription = stringResource(R.string.acc_locked),
                         modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = colors.onSurfaceVariant
                     )
                 }
             }
             val domainIpInfo = (ruleset.domain ?: ruleset.ip ?: ruleset.process ?: ruleset.port)?.toString() ?: ""
             if (domainIpInfo.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = domainIpInfo,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             if (outboundText.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = outboundText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = colorConfigType,
+                    color = colors.secondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        Column(
-            horizontalAlignment = Alignment.End,
-            modifier = Modifier.padding(start = 8.dp)
-        ) {
-            IconButton(onClick = onEdit, enabled = enabled) {
+        Spacer(modifier = Modifier.width(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onEdit,
+                enabled = enabled,
+                modifier = Modifier.size(40.dp)
+            ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_edit_24dp),
-                    contentDescription = stringResource(R.string.acc_edit)
+                    contentDescription = stringResource(R.string.acc_edit),
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.onSurfaceVariant
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
             Switch(
                 checked = ruleset.enabled ?: false,
                 onCheckedChange = onEnabledChange,
                 enabled = enabled,
-                modifier = Modifier.scale(0.7f),
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                    checkedTrackColor = MaterialTheme.colorScheme.secondary
-                )
             )
         }
     }

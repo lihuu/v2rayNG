@@ -1,23 +1,36 @@
 package com.v2ray.ang.ui.mobile.main.component
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,13 +40,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.v2ray.ang.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.dto.entities.ProfileItem
-import com.v2ray.ang.ui.mobile.compose.LocalDarkTheme
 import com.v2ray.ang.ui.mobile.compose.QRCodeDialog
 import com.v2ray.ang.ui.mobile.compose.SubscriptionUpdateDialog
 import com.v2ray.ang.ui.mobile.main.MainAction
@@ -58,7 +72,6 @@ fun MainScreen(
     val shareQRCodeBitmap = uiState.shareQRCodeBitmap
     val policyOverview by mainViewModel.policyOverview.collectAsStateWithLifecycle()
 
-    val isDarkTheme = LocalDarkTheme.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -95,9 +108,6 @@ fun MainScreen(
     }
 
     val latestGroups by rememberUpdatedState(groups)
-    // Height of the floating connection bar, so the server lists can scroll clear of it.
-    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
-
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
@@ -193,27 +203,37 @@ fun MainScreen(
                     }
                 )
             },
-            floatingActionButton = {},
         ) { innerPadding ->
-            val layoutDirection = LocalLayoutDirection.current
-            val bottomBarHeight = with(LocalDensity.current) { bottomBarHeightPx.toDp() }
-
-            Box(Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // No bottom padding: the lists run behind the floating connection bar.
-                        .padding(
-                            start = innerPadding.calculateStartPadding(layoutDirection),
-                            top = innerPadding.calculateTopPadding(),
-                            end = innerPadding.calculateEndPadding(layoutDirection)
-                        )
-                ) {
-                    HomePolicyShortcutCard(
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                val compactHeader = maxHeight < 400.dp
+                Column(modifier = Modifier.fillMaxSize()) {
+                    HomeStatusPanel(
+                        displayText = displayText,
+                        isRunning = isRunning,
                         overview = policyOverview,
-                        onClick = { onNavigate(MainDestination.Routing) },
+                        onToggleService = { onAction(MainAction.ToggleService) },
+                        onTestConnection = { onAction(MainAction.TestCurrentServer) },
+                        onPolicyClick = { onNavigate(MainDestination.Routing) },
+                        compact = compactHeader,
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = if (compactHeader) 6.dp else 10.dp,
+                            bottom = if (compactHeader) 6.dp else 10.dp,
+                        ),
                     )
-                    if (groups.isNotEmpty()) {
+                    if (groups.isEmpty()) {
+                        HomeEmptyState(
+                            onImportQr = { onAction(MainAction.ImportQRcode) },
+                            onImportClipboard = { onAction(MainAction.ImportClipboard) },
+                            onImportLocal = { onAction(MainAction.ImportConfigLocal) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
                         if (groups.size > 1) {
                             GroupTabBar(
                                 groups = groups,
@@ -232,9 +252,12 @@ fun MainScreen(
 
                         HorizontalPager(
                             state = pagerState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
                             userScrollEnabled = true,
                             beyondViewportPageCount = 1,
+                            contentPadding = PaddingValues(bottom = 12.dp),
                             key = { page -> groups.getOrNull(page)?.id ?: "group-page-$page" }
                         ) { page ->
                             val group = groups.getOrNull(page) ?: return@HorizontalPager
@@ -246,6 +269,10 @@ fun MainScreen(
                                 locateTarget = uiState.locateTarget,
                                 doubleColumnDisplay = doubleColumnDisplay,
                                 searchQuery = searchQuery,
+                                isLoading = isLoading,
+                                onImportQr = { onAction(MainAction.ImportQRcode) },
+                                onImportClipboard = { onAction(MainAction.ImportClipboard) },
+                                onImportLocal = { onAction(MainAction.ImportConfigLocal) },
                                 onSelectServer = { guid -> onAction(MainAction.SelectServer(guid)) },
                                 onEditServer = { guid, profile -> onAction(MainAction.EditServer(guid, profile)) },
                                 onShareServer = { guid, profile ->
@@ -257,24 +284,118 @@ fun MainScreen(
                                 onRemoveServer = removeServer,
                                 contentPadding = PaddingValues(
                                     start = 0.dp,
-                                    top = 0.dp,
+                                    top = 4.dp,
                                     end = 0.dp,
-                                    bottom = bottomBarHeight + 8.dp
+                                    bottom = 8.dp
                                 )
                             )
                         }
                     }
                 }
-                MainBottomBar(
-                    displayText = displayText,
-                    isRunning = isRunning,
-                    isDarkTheme = isDarkTheme,
-                    onAction = onAction,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .onSizeChanged { bottomBarHeightPx = it.height }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeEmptyState(
+    onImportQr: () -> Unit,
+    onImportClipboard: () -> Unit,
+    onImportLocal: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.size(56.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_add_24dp),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.menu_item_add_config),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                EmptyImportButton(
+                    text = stringResource(R.string.menu_item_import_config_qrcode),
+                    iconRes = R.drawable.ic_scan_24dp,
+                    filled = true,
+                    onClick = onImportQr,
+                )
+                EmptyImportButton(
+                    text = stringResource(R.string.menu_item_import_config_clipboard),
+                    iconRes = R.drawable.ic_copy,
+                    filled = false,
+                    onClick = onImportClipboard,
+                )
+                EmptyImportButton(
+                    text = stringResource(R.string.menu_item_import_config_local),
+                    iconRes = R.drawable.ic_file_24dp,
+                    filled = false,
+                    onClick = onImportLocal,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun EmptyImportButton(
+    text: String,
+    iconRes: Int,
+    filled: Boolean,
+    onClick: () -> Unit,
+) {
+    val buttonContent: @Composable () -> Unit = {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (filled) {
+        FilledTonalButton(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            content = { buttonContent() },
+        )
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            content = { buttonContent() },
+        )
     }
 }
