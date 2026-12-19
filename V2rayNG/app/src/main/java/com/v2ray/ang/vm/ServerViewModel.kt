@@ -94,7 +94,9 @@ class ServerViewModel(application: Application) : BaseViewModel(application) {
 
         config.description = AngConfigManager.generateDescription(config)
         if (config.subscriptionId.isEmpty() && !subscriptionId.isNullOrEmpty()) {
-            config.subscriptionId = subscriptionId
+            val targetSub = MmkvManager.decodeSubscription(subscriptionId)
+            // Never attach a newly created manual node into a remote-URL subscription group.
+            config.subscriptionId = if (targetSub != null && targetSub.url.isNotBlank()) "" else subscriptionId
         }
         val savedGuid = MmkvManager.encodeServerConfig(editGuid, config)
         toastSuccess(R.string.toast_success)

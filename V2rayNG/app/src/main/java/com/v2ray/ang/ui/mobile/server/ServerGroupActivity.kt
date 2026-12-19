@@ -164,7 +164,8 @@ class ServerGroupActivity : BaseComponentActivity() {
             config.subscriptionId.isEmpty() &&
             !subscriptionId.isNullOrEmpty()
         ) {
-            config.subscriptionId = subscriptionId.orEmpty()
+            val targetSub = MmkvManager.decodeSubscription(subscriptionId.orEmpty())
+            config.subscriptionId = if (targetSub != null && targetSub.url.isNotBlank()) "" else subscriptionId.orEmpty()
         }
 
         val typeDisplay =

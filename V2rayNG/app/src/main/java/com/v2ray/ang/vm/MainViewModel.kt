@@ -412,7 +412,9 @@ class MainViewModel(
             MainAction.RemoveDuplicateServers -> removeDuplicateServerAsync()
             MainAction.RemoveInvalidServers -> removeInvalidServerAsync()
             MainAction.SortByTestResults -> sortByTestResultsAsync()
-            MainAction.UpdateSubscriptions -> updateSubscriptionsOnly(uiState.value.selectedGroupId.ifEmpty { null })
+            MainAction.UpdateSubscriptions -> updateSubscriptionsOnly(
+                uiState.value.selectedGroupId.takeUnless { it.isEmpty() || it == AppConfig.DEFAULT_SUBSCRIPTION_ID }
+            )
             MainAction.ExportAll -> exportAllAsync()
             is MainAction.SelectGroup -> subscriptionIdChanged(action.groupId)
             is MainAction.SelectServer -> updateSelectedGuid(action.guid)
@@ -663,12 +665,21 @@ class MainViewModel(
         }
     }
 
+    private fun resolveManualImportGroupId(currentGroupId: String): String {
+        if (currentGroupId.isBlank() || currentGroupId == AppConfig.DEFAULT_SUBSCRIPTION_ID) {
+            return ""
+        }
+        val sub = decodeSubscription(currentGroupId) ?: return ""
+        return if (sub.url.isNotBlank()) "" else currentGroupId
+    }
+
     private fun importBatchConfig(configText: String) {
         launchLoading {
             withContext(ioDispatcher) {
                 try {
+                    val targetGroupId = resolveManualImportGroupId(uiState.value.selectedGroupId)
                     val (count, countSub) = importBatchConfigFromText(
-                        configText, uiState.value.selectedGroupId, true
+                        configText, targetGroupId, true
                     )
                     when {
                         count > 0 -> {
@@ -1153,6 +1164,7 @@ class MainViewModel(
 
     private fun getSubscriptions(): List<SubscriptionCache> {
         val result = mutableListOf<SubscriptionCache>()
+        val subs = MmkvManager.decodeSubscriptions()
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_GROUP_ALL_DISPLAY)) {
             result += SubscriptionCache(
                 guid = "",
@@ -1160,8 +1172,19 @@ class MainViewModel(
                     remarks = getString(R.string.filter_config_all)
                 }
             )
+        } else if (
+            subs.none { it.guid == AppConfig.DEFAULT_SUBSCRIPTION_ID } &&
+            MmkvManager.decodeServerList(AppConfig.DEFAULT_SUBSCRIPTION_ID).isNotEmpty()
+        ) {
+            // Surface manually added/imported nodes under their own protected "本地" tab.
+            result += SubscriptionCache(
+                guid = AppConfig.DEFAULT_SUBSCRIPTION_ID,
+                subscription = SubscriptionItem().apply {
+                    remarks = "本地"
+                }
+            )
         }
-        result += MmkvManager.decodeSubscriptions()
+        result += subs
         return result
     }
 
