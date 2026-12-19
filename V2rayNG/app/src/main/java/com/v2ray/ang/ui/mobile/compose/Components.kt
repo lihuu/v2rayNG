@@ -113,7 +113,14 @@ fun AppTopBar(
             enter = expandVertically(),
             exit = shrinkVertically()
         ) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondary)
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = LocalEmeraldPalette.current.primary,
+                trackColor = LocalEmeraldPalette.current.primarySoft,
+            )
+        }
+        if (!isLoading) {
+            HorizontalDivider(thickness = 1.dp, color = LocalEmeraldPalette.current.border)
         }
     }
 }

@@ -24,6 +24,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.R
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
+import com.v2ray.ang.ui.mobile.compose.EmeraldCardDivider
+import com.v2ray.ang.ui.mobile.compose.EmeraldSettingsCard
+import com.v2ray.ang.ui.mobile.compose.EmeraldSpacing
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsSpacer
 import com.v2ray.ang.ui.mobile.compose.SettingsMenuItem
 import com.v2ray.ang.ui.mobile.compose.SettingsSwitchItem
@@ -62,6 +66,7 @@ fun CheckUpdateScreen(
     val updateResult by viewModel.updateResult.collectAsStateWithLifecycle()
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
@@ -76,18 +81,22 @@ fun CheckUpdateScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
+                .padding(horizontal = EmeraldSpacing.lg, vertical = EmeraldSpacing.md)
         ) {
-            SettingsSwitchItem(
-                icon = painterResource(R.drawable.ic_source_code_24dp),
-                title = stringResource(R.string.update_check_pre_release),
-                checked = checkPreRelease,
-                onCheckedChange = { viewModel.toggleCheckPreRelease(it) }
-            )
-            SettingsMenuItem(
-                icon = painterResource(R.drawable.ic_check_update_24dp),
-                title = stringResource(R.string.update_check_for_update),
-                onClick = { viewModel.checkForUpdates() }
-            )
+            EmeraldSettingsCard {
+                SettingsSwitchItem(
+                    icon = painterResource(R.drawable.ic_source_code_24dp),
+                    title = stringResource(R.string.update_check_pre_release),
+                    checked = checkPreRelease,
+                    onCheckedChange = { viewModel.toggleCheckPreRelease(it) }
+                )
+                EmeraldCardDivider()
+                SettingsMenuItem(
+                    icon = painterResource(R.drawable.ic_check_update_24dp),
+                    title = stringResource(R.string.update_check_for_update),
+                    onClick = { viewModel.checkForUpdates() }
+                )
+            }
             VersionInfoBlock(versionText = viewModel.versionText)
             NavigationBarsSpacer()
         }

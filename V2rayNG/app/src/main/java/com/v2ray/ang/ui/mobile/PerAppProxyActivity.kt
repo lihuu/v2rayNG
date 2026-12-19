@@ -3,9 +3,11 @@ package com.v2ray.ang.ui.mobile
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -23,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,7 +35,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -41,13 +42,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.AppInfo
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
-import com.v2ray.ang.ui.mobile.compose.AppDivider
 import com.v2ray.ang.ui.mobile.compose.AppDropdownMenuItems
 import com.v2ray.ang.ui.mobile.compose.AppListItem
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.ConfirmDialog
-import com.v2ray.ang.ui.mobile.compose.ItemDivider
+import com.v2ray.ang.ui.mobile.compose.EmeraldRadii
+import com.v2ray.ang.ui.mobile.compose.EmeraldSpacing
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsBottomPadding
+import com.v2ray.ang.ui.mobile.compose.emeraldSwitchColors
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.vm.PerAppProxyViewModel
 
@@ -123,7 +126,9 @@ fun PerAppProxyScreen(
     val onInfoClick = { showInfoDialog = true }
     val listState = rememberLazyListState()
 
+    val em = LocalEmeraldPalette.current
     Scaffold(
+        containerColor = em.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
@@ -183,13 +188,17 @@ fun PerAppProxyScreen(
                 .padding(innerPadding)
         ) {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = EmeraldSpacing.lg, vertical = EmeraldSpacing.md),
+                shape = RoundedCornerShape(EmeraldRadii.card),
+                color = em.surface,
+                border = BorderStroke(1.dp, em.border),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = EmeraldSpacing.lg, vertical = EmeraldSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
@@ -200,20 +209,16 @@ fun PerAppProxyScreen(
                         Text(
                             text = stringResource(R.string.per_app_proxy_settings_enable),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = em.textPrimary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Switch(
                             checked = perAppProxyEnabled,
-                            modifier = Modifier.scale(0.65f),
                             onCheckedChange = onPerAppProxyChanged,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                                checkedTrackColor = MaterialTheme.colorScheme.secondary
-                            )
+                            colors = emeraldSwitchColors()
                         )
                     }
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
@@ -221,47 +226,50 @@ fun PerAppProxyScreen(
                         Text(
                             text = stringResource(R.string.switch_bypass_apps_mode),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = em.textPrimary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Switch(
                             checked = bypassApps,
-                            modifier = Modifier.scale(0.65f),
                             onCheckedChange = onBypassAppsChanged,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                                checkedTrackColor = MaterialTheme.colorScheme.secondary
-                            )
+                            colors = emeraldSwitchColors()
                         )
                     }
                     IconButton(onClick = onInfoClick) {
                         Icon(
                             painter = painterResource(R.drawable.ic_about_24dp),
                             contentDescription = stringResource(R.string.acc_per_app_proxy_information),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = em.textSecondary
                         )
                     }
                 }
             }
-            AppDivider()
 
+            val navBottom = NavigationBarsBottomPadding().calculateBottomPadding()
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScrollbar(listState),
-                contentPadding = NavigationBarsBottomPadding()
+                contentPadding = PaddingValues(start = EmeraldSpacing.lg, end = EmeraldSpacing.lg, bottom = navBottom + EmeraldSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(EmeraldSpacing.sm),
             ) {
                 items(items = apps, key = { it.packageName }) { app ->
                     val checked = blacklist.contains(app.packageName)
-                    AppListItem(
-                        appName = app.appName,
-                        packageName = app.packageName,
-                        icon = null,
-                        checked = checked,
-                        onCheckedChange = { onToggleApp(app.packageName) }
-                    )
-                    ItemDivider()
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(EmeraldRadii.card),
+                        color = em.surface,
+                        border = BorderStroke(1.dp, em.border),
+                    ) {
+                        AppListItem(
+                            appName = app.appName,
+                            packageName = app.packageName,
+                            icon = null,
+                            checked = checked,
+                            onCheckedChange = { onToggleApp(app.packageName) }
+                        )
+                    }
                 }
             }
         }

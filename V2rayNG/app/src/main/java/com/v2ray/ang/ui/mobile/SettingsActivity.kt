@@ -41,6 +41,7 @@ import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.CollapsiblePreferenceGroupHeader
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsSpacer
 import com.v2ray.ang.ui.mobile.compose.SettingsEditItem
 import com.v2ray.ang.ui.mobile.compose.SettingsListItem
@@ -206,6 +207,7 @@ fun SettingsScreen(
     val modeValues = stringArrayResource(R.array.mode_value).toList()
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
@@ -221,6 +223,7 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .verticalScrollbar(scrollState)
                 .verticalScroll(scrollState)
+                .padding(top = 8.dp)
         ) {
             CollapsiblePreferenceGroupHeader(
                 title = stringResource(R.string.title_ui_settings),

@@ -259,20 +259,13 @@ fun MainScreen(
                     isTesting = uiState.isTesting,
                     wifiGuardState = wifiGuardState,
                     sessionSeconds = sessionSeconds,
-                    statusText = displayText,
                     selectedProfile = selectedProfile,
                     selectedDelay = selectedDelay,
                     policyOverview = policyOverview,
                     onToggleService = { onAction(MainAction.ToggleService) },
                     onSwitchNodes = { activeTab = 1 },
                     onOpenRouting = { onNavigate(MainDestination.Routing) },
-                    onOpenPerApp = { onNavigate(MainDestination.PerAppProxy) },
                     onOpenLogs = { onNavigate(MainDestination.Logcat) },
-                    onOpenDomainPreview = { showDomainPreview = true },
-                    onPingTest = {
-                        if (isRunning) onAction(MainAction.TestCurrentServer)
-                        else onAction(MainAction.TestAllServers)
-                    },
                 )
 
                 1 -> NodesTabContent(
@@ -397,27 +390,19 @@ private fun ConnectTabContent(
     isTesting: Boolean,
     wifiGuardState: WifiGuardUiState,
     sessionSeconds: Long,
-    statusText: String,
     selectedProfile: ProfileItem?,
     selectedDelay: Long,
     policyOverview: PolicyOverview?,
     onToggleService: () -> Unit,
     onSwitchNodes: () -> Unit,
     onOpenRouting: () -> Unit,
-    onOpenPerApp: () -> Unit,
     onOpenLogs: () -> Unit,
-    onOpenDomainPreview: () -> Unit,
-    onPingTest: () -> Unit,
 ) {
     val em = LocalEmeraldPalette.current
-
-    val context = LocalContext.current
     val scroll = rememberScrollState()
     val isVpn = remember { SettingsManager.isVpnMode() }
     val useHev = remember { MmkvManager.decodeSettingsBool(AppConfig.PREF_USE_HEV_TUNNEL, true) }
-    val perAppEnabled = remember { MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false) }
-    val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val orbitalSize = if (screenHeightDp <= 860) 160.dp else 176.dp
+    val orbitalSize = 188.dp
 
     val timerText = remember(sessionSeconds) {
         val h = sessionSeconds / 3600L
@@ -509,11 +494,12 @@ private fun ConnectTabContent(
             }
         }
 
-        // Centerpiece Hero
+        // Centerpiece Hero (airy minimal focus)
+        Spacer(modifier = Modifier.weight(1f))
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = EmeraldSpacing.xs),
+                .padding(vertical = EmeraldSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             OrbitalConnectButton(
@@ -522,7 +508,7 @@ private fun ConnectTabContent(
                 onClick = onToggleService,
                 size = orbitalSize,
             )
-            Spacer(modifier = Modifier.height(EmeraldSpacing.xs))
+            Spacer(modifier = Modifier.height(EmeraldSpacing.md))
             Text(
                 text = when {
                     isRunning -> "已连接"
@@ -584,7 +570,9 @@ private fun ConnectTabContent(
             Spacer(modifier = Modifier.height(EmeraldSpacing.sm))
         }
 
-        // Current Node Card
+        Spacer(modifier = Modifier.weight(1f))
+
+        // Current Node Card (single clean card with switch jump to Nodes tab)
         Surface(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onSwitchNodes),
             shape = RoundedCornerShape(20.dp),
@@ -644,100 +632,7 @@ private fun ConnectTabContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Policy & Domain Hit Preview Card
-        Surface(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenDomainPreview),
-            shape = RoundedCornerShape(EmeraldRadii.card),
-            color = em.surface,
-            border = BorderStroke(1.dp, em.border),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = EmeraldSpacing.lg, vertical = 14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("默认出口", fontSize = 12.sp, color = em.textSecondary)
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = policyOverview?.let { PolicySummary.defaultText(context, it.snapshot.selected) } ?: "未选择",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = em.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(EmeraldSpacing.md))
-                    Text(
-                        text = "域名预览 ›",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = em.textPrimary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(EmeraldRadii.pill))
-                            .background(em.inset)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = em.divider)
-                Text(
-                    text = if (policyOverview != null) PolicySummary.homeRulesText(context, policyOverview) else statusText,
-                    fontSize = 12.sp,
-                    color = em.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(EmeraldSpacing.md))
-
-        // 3 Quick Action Pills (only highlight Per-App when actually enabled)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(EmeraldSpacing.sm),
-        ) {
-            QuickActionPill(
-                label = if (perAppEnabled) "分应用 · 开" else "分应用代理",
-                active = perAppEnabled,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenPerApp,
-            )
-            QuickActionPill("路由规则", active = false, modifier = Modifier.weight(1f), onClick = onOpenRouting)
-            QuickActionPill("延迟测试", active = false, modifier = Modifier.weight(1f), onClick = onPingTest)
-        }
-        Spacer(modifier = Modifier.height(EmeraldSpacing.sm))
-    }
-}
-
-@Composable
-private fun QuickActionPill(
-    label: String,
-    active: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val em = LocalEmeraldPalette.current
-
-    Surface(
-        modifier = modifier.height(40.dp).clickable(onClick = onClick),
-        shape = RoundedCornerShape(EmeraldRadii.pill),
-        color = if (active) em.primaryPill else em.surface,
-        border = if (active) null else BorderStroke(1.dp, em.border),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                color = if (active) em.primaryText else em.textPrimary,
-                maxLines = 1,
-            )
-        }
+        Spacer(modifier = Modifier.height(EmeraldSpacing.lg))
     }
 }
 
