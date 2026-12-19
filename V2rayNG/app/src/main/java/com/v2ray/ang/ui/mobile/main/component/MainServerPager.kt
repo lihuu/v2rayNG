@@ -387,7 +387,7 @@ private fun ServerListItem(
         else -> "—"
     }
     val (pingBg, pingFg) = when {
-        row.testDelayMillis > 0L && row.testDelayMillis < 150L -> em.primaryPill to em.primary
+        row.testDelayMillis > 0L && row.testDelayMillis < 150L -> em.primaryPill to em.primaryText
         row.testDelayMillis >= 150L -> em.warnSoft to em.warnText
         row.testDelayMillis < 0L -> em.dangerSoft to em.dangerText
         else -> em.inset to em.textMuted
@@ -435,7 +435,7 @@ private fun ServerListItem(
                         text = regionBadge,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isSelected) em.primary else em.textPrimary,
+                        color = if (isSelected) em.primaryText else em.textPrimary,
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -483,8 +483,9 @@ private fun ServerListItem(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = row.subscriptionBadge.uppercase(),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.3.sp,
+                            fontWeight = FontWeight.Medium,
                             color = em.textSecondary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))

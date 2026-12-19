@@ -87,7 +87,7 @@ fun DomainPreviewDialog(
                     val (badgeBg, badgeFg) = when (preview.predictedOutbound.lowercase()) {
                         "block" -> em.dangerSoft to em.dangerText
                         "direct" -> em.inset to em.textSecondary
-                        else -> em.primaryPill to em.primary
+                        else -> em.primaryPill to em.primaryText
                     }
                     Column(
                         modifier = Modifier
@@ -153,7 +153,7 @@ fun DomainPreviewDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("关闭", color = em.primary, fontWeight = FontWeight.Bold)
+                Text("关闭", color = em.primaryText, fontWeight = FontWeight.Bold)
             }
         },
     )

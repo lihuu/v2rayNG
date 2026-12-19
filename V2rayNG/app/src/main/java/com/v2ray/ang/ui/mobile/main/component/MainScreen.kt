@@ -76,12 +76,16 @@ import com.v2ray.ang.ui.mobile.PolicyOverview
 import com.v2ray.ang.ui.mobile.PolicySummary
 import com.v2ray.ang.ui.mobile.RuleSubscriptionActivity
 import com.v2ray.ang.ui.mobile.compose.DomainPreviewDialog
+import com.v2ray.ang.ui.mobile.compose.EmeraldElevation
+import com.v2ray.ang.ui.mobile.compose.EmeraldRadii
+import com.v2ray.ang.ui.mobile.compose.EmeraldSpacing
 import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.OrbitalConnectButton
 import com.v2ray.ang.ui.mobile.compose.OrbitalState
 import com.v2ray.ang.ui.mobile.compose.QRCodeDialog
 import com.v2ray.ang.ui.mobile.compose.RegionBadgeHelper
 import com.v2ray.ang.ui.mobile.compose.SubscriptionUpdateDialog
+import com.v2ray.ang.ui.mobile.compose.emeraldSwitchColors
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.ui.mobile.main.MainAction
 import com.v2ray.ang.vm.MainViewModel
@@ -344,18 +348,18 @@ fun MainScreen(
                 .fillMaxWidth()
                 .background(em.surface)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .height(66.dp)
+                .height(68.dp)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             HomeTab.entries.forEachIndexed { idx, tab ->
                 val selected = idx == activeTab
-                val tint = if (selected) em.primary else em.textSecondary
+                val tint = if (selected) em.primaryText else em.textSecondary
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(54.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(EmeraldRadii.navPill))
                         .background(if (selected) em.primaryPill else Color.Transparent)
                         .clickable { activeTab = idx },
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -402,6 +406,9 @@ private fun ConnectTabContent(
     val scroll = rememberScrollState()
     val isVpn = remember { SettingsManager.isVpnMode() }
     val useHev = remember { MmkvManager.decodeSettingsBool(AppConfig.PREF_USE_HEV_TUNNEL, true) }
+    val perAppEnabled = remember { MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false) }
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val orbitalSize = if (screenHeightDp <= 860) 160.dp else 176.dp
 
     val timerText = remember(sessionSeconds) {
         val h = sessionSeconds / 3600L
@@ -428,17 +435,17 @@ private fun ConnectTabContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scroll)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = EmeraldSpacing.xl, vertical = EmeraldSpacing.sm),
     ) {
         // Minimal Top Bar
         Row(
-            modifier = Modifier.fillMaxWidth().height(46.dp),
+            modifier = Modifier.fillMaxWidth().height(42.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                painter = painterResource(R.drawable.ic_routing_24dp),
+                painter = painterResource(R.drawable.ic_shield_24dp),
                 contentDescription = null,
-                tint = em.primary,
+                tint = em.primaryText,
                 modifier = Modifier.size(21.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -495,33 +502,32 @@ private fun ConnectTabContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 6.dp),
+                .padding(vertical = EmeraldSpacing.xs),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             OrbitalConnectButton(
                 state = orbitalState,
                 contentDescriptionText = if (isRunning) stringResource(R.string.acc_stop) else stringResource(R.string.acc_start),
                 onClick = onToggleService,
-                size = 184.dp,
+                size = orbitalSize,
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(EmeraldSpacing.xs))
             Text(
                 text = if (isRunning) "已连接" else "未连接",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineSmall,
                 color = em.textPrimary,
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             val delayMeta = if (selectedDelay > 0L) " · $selectedDelay ms" else ""
             Text(
                 text = if (isRunning) "$timerText$delayMeta" else "轻触按钮即可开启安全连接",
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = em.textSecondary,
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(EmeraldSpacing.sm))
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(EmeraldRadii.pill))
                     .background(if (isRunning) em.primaryPill else em.inset)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -530,16 +536,17 @@ private fun ConnectTabContent(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(if (isRunning) em.primary else em.textMuted),
+                        .background(if (isRunning) em.primaryText else em.textMuted),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = modeLabel,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isRunning) em.primary else em.textSecondary,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isRunning) em.primaryText else em.textSecondary,
                 )
             }
+            Spacer(modifier = Modifier.height(EmeraldSpacing.sm))
         }
 
         // Current Node Card
@@ -594,7 +601,7 @@ private fun ConnectTabContent(
                         text = "$selectedDelay ms",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
-                        color = if (selectedDelay < 150L) em.primary else em.warnText,
+                        color = if (selectedDelay < 150L) em.primaryText else em.warnText,
                         modifier = Modifier.padding(end = 6.dp),
                     )
                 }
@@ -602,16 +609,16 @@ private fun ConnectTabContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Policy & Domain Hit Preview Card
         Surface(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenDomainPreview),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(EmeraldRadii.card),
             color = em.surface,
             border = BorderStroke(1.dp, em.border),
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = EmeraldSpacing.lg, vertical = 14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -629,18 +636,19 @@ private fun ConnectTabContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(modifier = Modifier.width(EmeraldSpacing.md))
                     Text(
                         text = "域名预览 ›",
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = em.primary,
+                        fontWeight = FontWeight.Medium,
+                        color = em.textPrimary,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(em.primaryPill)
+                            .clip(RoundedCornerShape(EmeraldRadii.pill))
+                            .background(em.inset)
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = em.divider)
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = em.divider)
                 Text(
                     text = if (policyOverview != null) PolicySummary.homeRulesText(context, policyOverview) else statusText,
                     fontSize = 12.sp,
@@ -651,18 +659,23 @@ private fun ConnectTabContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(EmeraldSpacing.md))
 
-        // 3 Quick Action Pills
+        // 3 Quick Action Pills (only highlight Per-App when actually enabled)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(EmeraldSpacing.sm),
         ) {
-            QuickActionPill("分应用代理", active = true, modifier = Modifier.weight(1f), onClick = onOpenPerApp)
+            QuickActionPill(
+                label = if (perAppEnabled) "分应用 · 开" else "分应用代理",
+                active = perAppEnabled,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenPerApp,
+            )
             QuickActionPill("路由规则", active = false, modifier = Modifier.weight(1f), onClick = onOpenRouting)
             QuickActionPill("延迟测试", active = false, modifier = Modifier.weight(1f), onClick = onPingTest)
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(EmeraldSpacing.sm))
     }
 }
 
@@ -676,7 +689,7 @@ private fun QuickActionPill(
     val em = LocalEmeraldPalette.current
     Surface(
         modifier = modifier.height(40.dp).clickable(onClick = onClick),
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(EmeraldRadii.pill),
         color = if (active) em.primaryPill else em.surface,
         border = if (active) null else BorderStroke(1.dp, em.border),
     ) {
@@ -684,8 +697,8 @@ private fun QuickActionPill(
             Text(
                 text = label,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (active) em.primary else em.textPrimary,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) em.primaryText else em.textPrimary,
                 maxLines = 1,
             )
         }
@@ -724,40 +737,50 @@ private fun NodesTabContent(
     val totalCount = remember(groups, searchQuery, selectedGuid) { MmkvManager.decodeAllServerList().size }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header
+        // Header (baseline-aligned title + count; hide search/ping when empty)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+                .padding(start = EmeraldSpacing.xl, end = EmeraldSpacing.md, top = EmeraldSpacing.md, bottom = EmeraldSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("节点", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = em.textPrimary)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = totalCount.toString(),
-                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.Bold,
-                color = em.textSecondary,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            IconButton(onClick = onToggleSearch, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    painterResource(R.drawable.ic_search_24dp),
-                    contentDescription = stringResource(R.string.acc_search),
-                    tint = em.textPrimary,
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    text = "节点",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = em.textPrimary,
+                    modifier = Modifier.alignByBaseline(),
+                )
+                Spacer(modifier = Modifier.width(EmeraldSpacing.sm))
+                Text(
+                    text = totalCount.toString(),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Medium,
+                    color = em.textSecondary,
+                    modifier = Modifier.alignByBaseline(),
                 )
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = em.primaryPill,
-                modifier = Modifier.height(34.dp).clickable { onAction(MainAction.TestRealAllServers) },
-            ) {
-                Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                    Text("测速", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primary)
+            Spacer(modifier = Modifier.weight(1f))
+            if (totalCount > 0) {
+                IconButton(onClick = onToggleSearch, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        painterResource(R.drawable.ic_search_24dp),
+                        contentDescription = stringResource(R.string.acc_search),
+                        tint = em.textSecondary,
+                    )
                 }
+                Spacer(modifier = Modifier.width(EmeraldSpacing.xs))
+                Surface(
+                    shape = RoundedCornerShape(EmeraldRadii.pill),
+                    color = em.primaryPill,
+                    modifier = Modifier.height(34.dp).clickable { onAction(MainAction.TestRealAllServers) },
+                ) {
+                    Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                        Text("测速", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
             }
-            Spacer(modifier = Modifier.width(6.dp))
             Box {
                 Surface(
                     shape = CircleShape,
@@ -839,7 +862,62 @@ private fun NodesTabContent(
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (groups.isNotEmpty()) {
+            if (totalCount == 0) {
+                // Designed empty state (§8.4)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 32.dp, vertical = 48.dp)
+                        .padding(bottom = 64.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(EmeraldRadii.card))
+                            .background(em.inset),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_nodes_24dp),
+                            contentDescription = null,
+                            tint = em.textSecondary,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(EmeraldSpacing.lg))
+                    Text(
+                        text = "还没有节点",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = em.textPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "导入机场订阅、扫码或从剪贴板粘贴节点链接即可开始连接。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = em.textSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(EmeraldSpacing.xl))
+                    Surface(
+                        shape = RoundedCornerShape(EmeraldRadii.pill),
+                        color = em.primarySolid,
+                        modifier = Modifier.height(42.dp).clickable { showImportMenu = true },
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = EmeraldSpacing.xl),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "导入节点或订阅",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            } else if (groups.isNotEmpty()) {
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
@@ -865,28 +943,27 @@ private fun NodesTabContent(
                 }
             }
 
-            // Floating Mini Connected Bar
+            // Floating Mini Connected Bar (shadow only, no competing hairline border §8.5.1)
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = EmeraldSpacing.lg, vertical = EmeraldSpacing.md)
                     .height(54.dp)
-                    .shadow(elevation = 6.dp, shape = RoundedCornerShape(20.dp))
+                    .shadow(elevation = EmeraldElevation.FloatingBar, shape = RoundedCornerShape(EmeraldRadii.card))
                     .clickable(onClick = onOpenConnect),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(EmeraldRadii.card),
                 color = em.surface,
-                border = BorderStroke(1.dp, em.border),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 10.dp),
+                    modifier = Modifier.fillMaxSize().padding(start = EmeraldSpacing.lg, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(if (isRunning) em.primary else em.textMuted),
+                            .background(if (isRunning) em.primaryText else em.textMuted),
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     val prefix = if (isRunning) "已连接" else "未连接"
@@ -895,7 +972,7 @@ private fun NodesTabContent(
                     Text(
                         text = "$prefix · $name$ms",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         color = em.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -909,9 +986,9 @@ private fun NodesTabContent(
                             .background(if (isRunning) em.primaryPill else em.inset),
                     ) {
                         Icon(
-                            painter = painterResource(if (isRunning) R.drawable.ic_stop_24dp else R.drawable.ic_play_24dp),
-                            contentDescription = null,
-                            tint = if (isRunning) em.primary else em.textSecondary,
+                            painter = painterResource(if (isRunning) R.drawable.ic_stop_24dp else R.drawable.ic_power_24dp),
+                            contentDescription = if (isRunning) stringResource(R.string.acc_stop) else stringResource(R.string.acc_start),
+                            tint = if (isRunning) em.primaryText else em.textSecondary,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -935,89 +1012,96 @@ private fun SubsTabContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = EmeraldSpacing.lg, vertical = EmeraldSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(EmeraldSpacing.md),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = EmeraldSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("订阅", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = em.textPrimary)
+                Text("订阅", style = MaterialTheme.typography.headlineSmall, color = em.textPrimary)
                 Text(
-                    text = "节点订阅 $nodeSubCount · 规则订阅 $ruleSubCount · 共 $nodeCount 节点",
+                    text = "节点分组 $nodeSubCount · 规则订阅 $ruleSubCount · 共 $nodeCount 节点",
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = em.textSecondary,
                 )
             }
+            Spacer(modifier = Modifier.width(EmeraldSpacing.md))
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(EmeraldRadii.pill),
                 color = em.primaryPill,
                 modifier = Modifier.height(36.dp).clickable(onClick = onUpdateAllNodes),
             ) {
                 Box(modifier = Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                    Text("全部更新", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primary)
+                    Text("全部更新", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
                 }
             }
         }
 
-        // Node Subscriptions Card
+        // Node Subscriptions Card (equal visual weight with Rule Subscriptions)
         Surface(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onManageNodeSubs),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(EmeraldRadii.card),
             color = em.surface,
             border = BorderStroke(1.dp, em.border),
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(em.primaryPill),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(painterResource(R.drawable.ic_subscriptions_24dp), null, tint = em.primary, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("节点订阅", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = em.textPrimary)
-                        Text("管理机场订阅链接与分组排序", fontSize = 12.sp, color = em.textSecondary)
-                    }
-                    Text(
-                        text = "$nodeSubCount 组 ›",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = em.primary,
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(EmeraldSpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(EmeraldRadii.tile)).background(em.inset),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(R.drawable.ic_subscriptions_24dp), null, tint = em.textSecondary, modifier = Modifier.size(20.dp))
                 }
+                Spacer(modifier = Modifier.width(EmeraldSpacing.md))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("节点订阅", style = MaterialTheme.typography.titleMedium, color = em.textPrimary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("管理机场订阅链接与分组排序", fontSize = 12.sp, color = em.textSecondary, maxLines = 2)
+                }
+                Spacer(modifier = Modifier.width(EmeraldSpacing.md))
+                Text(
+                    text = "$nodeSubCount 组 ›",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (nodeCount > 0) em.primaryText else em.textSecondary,
+                )
             }
         }
 
         // Rule Subscriptions Card (P0 independent rule-set subscriptions!)
         Surface(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onManageRuleSubs),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(EmeraldRadii.card),
             color = em.surface,
             border = BorderStroke(1.dp, em.border),
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(em.inset),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(painterResource(R.drawable.ic_routing_24dp), null, tint = em.textPrimary, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("规则集订阅", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = em.textPrimary)
-                        Text("独立于节点订阅 · 本机绑定出口优先（Shadowrocket DOMAIN / SUFFIX）", fontSize = 12.sp, color = em.textSecondary)
-                    }
-                    Text(
-                        text = "$ruleSubCount 个 ›",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = em.textSecondary,
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(EmeraldSpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(EmeraldRadii.tile)).background(em.inset),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(R.drawable.ic_rule_sub_24dp), null, tint = em.textSecondary, modifier = Modifier.size(20.dp))
                 }
+                Spacer(modifier = Modifier.width(EmeraldSpacing.md))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("规则集订阅", style = MaterialTheme.typography.titleMedium, color = em.textPrimary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("独立规则源 · 本机出口优先（DOMAIN / SUFFIX）", fontSize = 12.sp, color = em.textSecondary, maxLines = 2)
+                }
+                Spacer(modifier = Modifier.width(EmeraldSpacing.md))
+                Text(
+                    text = "$ruleSubCount 个 ›",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (ruleSubCount > 0) em.primaryText else em.textSecondary,
+                )
             }
         }
     }
@@ -1056,26 +1140,25 @@ private fun SettingsTabContent(
             )
         }
 
-        // Core status mint banner
+        // Core status mint banner (tonal fill only, no competing colored stroke §8.5.1)
         Surface(
             modifier = Modifier.fillMaxWidth().clickable { onNavigate(MainDestination.Logcat) },
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(EmeraldRadii.cardSm),
             color = em.primarySoft,
-            border = BorderStroke(1.dp, em.primaryBorder),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = EmeraldSpacing.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(em.primaryPill),
+                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(EmeraldRadii.tile)).background(em.primaryPill),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(painterResource(R.drawable.ic_logcat_24dp), null, tint = em.primary, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_logcat_24dp), null, tint = em.primaryText, modifier = Modifier.size(18.dp))
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Text("核心就绪 · 查看运行日志与诊断", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = em.textPrimary, modifier = Modifier.weight(1f))
-                Text("日志 ›", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primary)
+                Spacer(modifier = Modifier.width(EmeraldSpacing.md))
+                Text("核心就绪 · 查看运行日志与诊断", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = em.textPrimary, modifier = Modifier.weight(1f))
+                Text("日志 ›", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
             }
         }
 
@@ -1083,7 +1166,7 @@ private fun SettingsTabContent(
         SettingsCardGroup {
             SettingsCardRow(R.drawable.ic_routing_24dp, "分流策略与规则", policyOverview?.let { "${it.enabledRules} 条启用" }, onClick = { onNavigate(MainDestination.Routing) })
             SettingsCardDivider()
-            SettingsCardRow(R.drawable.ic_subscriptions_24dp, "规则集订阅", policyOverview?.let { "${it.subscriptionCount} 个订阅" }, onClick = onOpenRuleSubs)
+            SettingsCardRow(R.drawable.ic_rule_sub_24dp, "规则集订阅", policyOverview?.let { "${it.subscriptionCount} 个订阅" }, onClick = onOpenRuleSubs)
             SettingsCardDivider()
             SettingsCardRow(R.drawable.ic_search_24dp, "域名分流预览", "即时验证", onClick = onOpenDomainPreview)
             SettingsCardDivider()
@@ -1099,17 +1182,17 @@ private fun SettingsTabContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(em.inset),
+                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(EmeraldRadii.tile)).background(em.inset),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(painterResource(R.drawable.ic_routing_24dp), null, tint = em.textPrimary, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_grid_24dp), null, tint = em.textSecondary, modifier = Modifier.size(18.dp))
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Text("双列节点卡片", fontSize = 15.sp, color = em.textPrimary, modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(EmeraldSpacing.md))
+                Text("双列节点卡片", style = MaterialTheme.typography.bodyLarge, color = em.textPrimary, modifier = Modifier.weight(1f))
                 Switch(
                     checked = doubleColumn,
                     onCheckedChange = onToggleDoubleColumn,
-                    colors = SwitchDefaults.colors(checkedTrackColor = em.primarySolid, checkedThumbColor = Color.White),
+                    colors = emeraldSwitchColors(),
                 )
             }
         }
@@ -1179,16 +1262,16 @@ private fun SettingsCardRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(em.inset),
+            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(EmeraldRadii.tile)).background(em.inset),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(painterResource(iconRes), null, tint = em.textPrimary, modifier = Modifier.size(18.dp))
+            Icon(painterResource(iconRes), null, tint = em.textSecondary, modifier = Modifier.size(18.dp))
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(title, fontSize = 15.sp, color = em.textPrimary, modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.width(EmeraldSpacing.md))
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = em.textPrimary, modifier = Modifier.weight(1f))
         if (!trailing.isNullOrBlank()) {
             Text(trailing, fontSize = 13.sp, color = em.textSecondary, modifier = Modifier.padding(end = 6.dp))
         }
-        Text("›", fontSize = 18.sp, color = em.textMuted)
+        Text("›", fontSize = 16.sp, color = em.textMuted)
     }
 }

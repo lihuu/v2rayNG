@@ -4,8 +4,12 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,13 +24,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,7 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
@@ -43,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileEntry
@@ -54,14 +59,13 @@ import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
 import com.v2ray.ang.ui.mobile.compose.AppDropdownMenuItems
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.DomainPreviewDialog
-import com.v2ray.ang.ui.mobile.compose.ItemDivider
+import com.v2ray.ang.ui.mobile.compose.EmeraldRadii
+import com.v2ray.ang.ui.mobile.compose.EmeraldSpacing
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsBottomPadding
-import com.v2ray.ang.ui.mobile.compose.PreferenceGroupHeader
 import com.v2ray.ang.ui.mobile.compose.ReorderableListItem
 import com.v2ray.ang.ui.mobile.compose.SelectListDialog
-import com.v2ray.ang.ui.mobile.compose.SettingsListItem
-import com.v2ray.ang.ui.mobile.compose.SettingsMenuItem
-import com.v2ray.ang.ui.mobile.compose.colorConfigType
+import com.v2ray.ang.ui.mobile.compose.emeraldSwitchColors
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.vm.RoutingSettingsViewModel
 import sh.calvin.reorderable.ReorderableItem
@@ -158,7 +162,9 @@ fun RoutingSettingScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showPresetDialog by remember { mutableStateOf(false) }
     var showDomainPreview by remember { mutableStateOf(false) }
+    var showStrategyDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val em = LocalEmeraldPalette.current
 
     if (showDomainPreview) {
         val defaultLabel = overview?.snapshot?.selected?.remarks?.ifBlank { "proxy" } ?: "proxy"
@@ -179,6 +185,7 @@ fun RoutingSettingScreen(
     }
 
     Scaffold(
+        containerColor = em.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
@@ -219,112 +226,147 @@ fun RoutingSettingScreen(
             )
         }
     ) { innerPadding ->
+        val navBottom = NavigationBarsBottomPadding().calculateBottomPadding()
         LazyColumn(
             state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScrollbar(lazyListState),
-            contentPadding = NavigationBarsBottomPadding()
+            contentPadding = PaddingValues(start = EmeraldSpacing.lg, end = EmeraldSpacing.lg, top = EmeraldSpacing.md, bottom = navBottom + EmeraldSpacing.xl)
         ) {
             overview?.let { current ->
                 item(key = "policy_overview") {
                     PolicyOverviewCard(overview = current)
+                    Spacer(modifier = Modifier.height(EmeraldSpacing.md))
                 }
             }
-            item(key = "domain_preview_entry") {
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_search_24dp),
-                    title = "域名分流预览",
-                    subtitle = "输入域名预测首次命中规则与出口（精确 / 后缀边界 / 默认代理）",
-                    onClick = { showDomainPreview = true },
-                )
-            }
-            item(key = "rule_subscriptions_entry") {
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_subscriptions_24dp),
-                    title = stringResource(R.string.rule_subscription_title),
-                    subtitle = when {
-                        overview == null -> stringResource(R.string.routing_settings_rule_subscriptions_summary)
-                        overview!!.subscriptionCount > 0 -> stringResource(
-                            R.string.routing_settings_rule_subscriptions_count,
-                            overview!!.subscriptionCount
+            item(key = "quick_entries_card") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(EmeraldRadii.card),
+                    color = em.surface,
+                    border = BorderStroke(1.dp, em.border),
+                ) {
+                    Column {
+                        RoutingActionRow(
+                            iconRes = R.drawable.ic_search_24dp,
+                            title = "域名分流预览",
+                            subtitle = "预测首次命中规则与出口",
+                            onClick = { showDomainPreview = true },
                         )
-                        else -> stringResource(R.string.routing_settings_rule_subscriptions_summary)
-                    },
-                    onClick = onRuleSubscriptions,
-                )
-            }
-            item(key = "add_manual_rule_entry") {
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_add_24dp),
-                    title = stringResource(R.string.routing_settings_add_manual_rule),
-                    subtitle = stringResource(R.string.routing_settings_add_manual_summary),
-                    onClick = onAddRule,
-                )
+                        HorizontalDivider(modifier = Modifier.padding(start = 60.dp), color = em.divider)
+                        RoutingActionRow(
+                            iconRes = R.drawable.ic_rule_sub_24dp,
+                            title = stringResource(R.string.rule_subscription_title),
+                            subtitle = when {
+                                overview == null -> "独立订阅域名规则并绑定本机出口"
+                                overview!!.subscriptionCount > 0 -> stringResource(
+                                    R.string.routing_settings_rule_subscriptions_count,
+                                    overview!!.subscriptionCount
+                                )
+                                else -> "独立订阅域名规则并绑定本机出口"
+                            },
+                            onClick = onRuleSubscriptions,
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 60.dp), color = em.divider)
+                        RoutingActionRow(
+                            iconRes = R.drawable.ic_add_24dp,
+                            title = stringResource(R.string.routing_settings_add_manual_rule),
+                            subtitle = stringResource(R.string.routing_settings_add_manual_summary),
+                            onClick = onAddRule,
+                        )
+                    }
+                }
             }
             item(key = "chain_header") {
-                PreferenceGroupHeader(title = stringResource(R.string.routing_settings_chain_title))
-            }
-            item(key = "create_chain_entry") {
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_routing_24dp),
-                    title = stringResource(R.string.routing_settings_create_chain),
-                    subtitle = stringResource(R.string.routing_settings_chain_help),
-                    onClick = onCreateChain,
+                Text(
+                    text = stringResource(R.string.routing_settings_chain_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = em.textSecondary,
+                    modifier = Modifier.padding(start = EmeraldSpacing.xs, top = EmeraldSpacing.lg, bottom = EmeraldSpacing.sm),
                 )
             }
-            val chains = overview?.chains.orEmpty()
-            if (overview != null && chains.isEmpty()) {
-                item(key = "chain_empty") {
-                    Text(
-                        text = stringResource(R.string.routing_settings_chain_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
+            item(key = "chain_card") {
+                val chains = overview?.chains.orEmpty()
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(EmeraldRadii.card),
+                    color = em.surface,
+                    border = BorderStroke(1.dp, em.border),
+                ) {
+                    Column {
+                        RoutingActionRow(
+                            iconRes = R.drawable.ic_routing_24dp,
+                            title = stringResource(R.string.routing_settings_create_chain),
+                            subtitle = stringResource(R.string.routing_settings_chain_help),
+                            onClick = onCreateChain,
+                        )
+                        chains.forEach { entry ->
+                            HorizontalDivider(modifier = Modifier.padding(start = 60.dp), color = em.divider)
+                            val display = OutboundCatalog.describe(
+                                context = context,
+                                tag = entry.profile.remarks,
+                                snapshot = overview?.snapshot ?: OutboundSnapshot(),
+                            )
+                            RoutingActionRow(
+                                iconRes = R.drawable.ic_routing_24dp,
+                                title = stringResource(
+                                    R.string.routing_settings_chain_item_title,
+                                    entry.profile.remarks
+                                ),
+                                subtitle = display.path,
+                                onClick = { onEditChain(entry) },
+                            )
+                        }
+                        if (overview != null && chains.isEmpty()) {
+                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = em.divider)
+                            Text(
+                                text = stringResource(R.string.routing_settings_chain_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = em.textSecondary,
+                                modifier = Modifier.padding(horizontal = EmeraldSpacing.lg, vertical = EmeraldSpacing.md),
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = em.divider)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showStrategyDialog = true }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.routing_settings_domain_strategy),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = em.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = domainStrategy,
+                                fontSize = 13.sp,
+                                color = em.textSecondary,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                            Text("›", fontSize = 16.sp, color = em.textMuted)
+                        }
+                    }
                 }
-            }
-            chains.forEach { entry ->
-                item(key = "chain_${entry.guid}") {
-                    val display = OutboundCatalog.describe(
-                        context = context,
-                        tag = entry.profile.remarks,
-                        snapshot = overview?.snapshot ?: OutboundSnapshot(),
-                    )
-                    SettingsMenuItem(
-                        icon = painterResource(R.drawable.ic_routing_24dp),
-                        title = stringResource(
-                            R.string.routing_settings_chain_item_title,
-                            entry.profile.remarks
-                        ),
-                        subtitle = display.path,
-                        onClick = { onEditChain(entry) },
-                    )
-                }
-            }
-            item(key = "domain_strategy") {
-                SettingsListItem(
-                    title = stringResource(R.string.routing_settings_domain_strategy),
-                    entries = domainStrategies,
-                    values = domainStrategies,
-                    selectedValue = domainStrategy,
-                    onSelected = { onDomainStrategySelected(it) }
-                )
             }
             item(key = "rule_section_header") {
-                Column(modifier = Modifier.padding(top = 8.dp)) {
+                Column(
+                    modifier = Modifier.padding(start = EmeraldSpacing.xs, top = EmeraldSpacing.lg, bottom = EmeraldSpacing.sm),
+                ) {
                     Text(
                         text = stringResource(R.string.routing_settings_rule_title),
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                        color = em.textSecondary,
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = stringResource(R.string.routing_settings_rule_section_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                        fontSize = 12.sp,
+                        color = em.textSecondary,
                     )
                 }
             }
@@ -350,10 +392,23 @@ fun RoutingSettingScreen(
                             }
                         )
                     }
-                    ItemDivider()
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
             }
         }
+    }
+
+    if (showStrategyDialog) {
+        SelectListDialog(
+            title = stringResource(R.string.routing_settings_domain_strategy),
+            options = domainStrategies,
+            optionText = { it },
+            onSelected = { value ->
+                showStrategyDialog = false
+                onDomainStrategySelected(value)
+            },
+            onDismiss = { showStrategyDialog = false }
+        )
     }
 
     if (showPresetDialog) {
@@ -371,33 +426,85 @@ fun RoutingSettingScreen(
 }
 
 @Composable
-private fun PolicyOverviewCard(overview: PolicyOverview) {
-    val context = LocalContext.current
-    Surface(
+private fun RoutingActionRow(
+    iconRes: Int,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+) {
+    val em = LocalEmeraldPalette.current
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(EmeraldRadii.tile))
+                .background(em.inset),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = em.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(EmeraldSpacing.md))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = em.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = em.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(EmeraldSpacing.sm))
+        Text("›", fontSize = 16.sp, color = em.textMuted)
+    }
+}
+
+@Composable
+private fun PolicyOverviewCard(overview: PolicyOverview) {
+    val context = LocalContext.current
+    val em = LocalEmeraldPalette.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(EmeraldRadii.card),
+        color = em.primarySoft,
+    ) {
+        Column(modifier = Modifier.padding(EmeraldSpacing.lg)) {
             Text(
                 text = stringResource(R.string.routing_settings_policy_default_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                fontSize = 12.sp,
+                color = em.textSecondary,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = PolicySummary.defaultText(context, overview.snapshot.selected),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.titleMedium,
+                color = em.textPrimary,
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = PolicySummary.routingRulesText(context, overview),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                fontSize = 12.sp,
+                color = em.primaryText,
             )
         }
     }
@@ -412,80 +519,97 @@ private fun RoutingRulesetItem(
     onEnabledChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val em = LocalEmeraldPalette.current
     val outboundText = if (snapshot != null) {
         val display = OutboundCatalog.describe(context, ruleset.outboundTag, snapshot)
         stringResource(R.string.routing_rule_outbound_line, display.title, display.path)
     } else {
         ruleset.outboundTag
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val (tagBg, tagFg) = when (ruleset.outboundTag.lowercase()) {
+        "block" -> em.dangerSoft to em.dangerText
+        "direct" -> em.inset to em.textSecondary
+        else -> em.primaryPill to em.primaryText
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onEdit),
+        shape = RoundedCornerShape(EmeraldRadii.card),
+        color = em.surface,
+        border = BorderStroke(1.dp, em.border),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = ruleset.remarks ?: "",
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (ruleset.locked == true) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        painter = painterResource(R.drawable.ic_lock_24dp),
-                        contentDescription = stringResource(R.string.acc_locked),
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = EmeraldSpacing.lg, end = EmeraldSpacing.sm, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = ruleset.remarks ?: "",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = em.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (ruleset.locked == true) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            painter = painterResource(R.drawable.ic_lock_24dp),
+                            contentDescription = stringResource(R.string.acc_locked),
+                            modifier = Modifier.size(15.dp),
+                            tint = em.textSecondary
+                        )
+                    }
+                }
+                val domainIpInfo = (ruleset.domain ?: ruleset.ip ?: ruleset.process ?: ruleset.port)?.toString() ?: ""
+                if (domainIpInfo.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = domainIpInfo,
+                        fontSize = 12.sp,
+                        color = em.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (outboundText.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = outboundText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = tagFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(EmeraldRadii.pill))
+                            .background(tagBg)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
             }
-            val domainIpInfo = (ruleset.domain ?: ruleset.ip ?: ruleset.process ?: ruleset.port)?.toString() ?: ""
-            if (domainIpInfo.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = domainIpInfo,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (outboundText.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = outboundText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colorConfigType,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
 
-        Column(
-            horizontalAlignment = Alignment.End,
-            modifier = Modifier.padding(start = 8.dp)
-        ) {
-            IconButton(onClick = onEdit, enabled = enabled) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_edit_24dp),
-                    contentDescription = stringResource(R.string.acc_edit)
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.padding(start = EmeraldSpacing.sm)
+            ) {
+                IconButton(onClick = onEdit, enabled = enabled, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_edit_24dp),
+                        contentDescription = stringResource(R.string.acc_edit),
+                        tint = em.textSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Switch(
+                    checked = ruleset.enabled ?: false,
+                    onCheckedChange = onEnabledChange,
+                    enabled = enabled,
+                    colors = emeraldSwitchColors(),
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Switch(
-                checked = ruleset.enabled ?: false,
-                onCheckedChange = onEnabledChange,
-                enabled = enabled,
-                modifier = Modifier.scale(0.7f),
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                    checkedTrackColor = MaterialTheme.colorScheme.secondary
-                )
-            )
         }
     }
 }

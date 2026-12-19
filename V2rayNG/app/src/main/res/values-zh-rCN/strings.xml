@@ -652,7 +652,7 @@
     <string name="outbound_path_no_selected">未选择节点</string>
     <string name="outbound_path_unsupported">原始 JSON 不可作为规则出口</string>
     <string name="outbound_path_conflict">多个节点同名，请重命名</string>
-    <string name="rule_subscription_title">规则订阅</string>
+    <string name="rule_subscription_title">规则集订阅</string>
     <string name="rule_subscription_add">添加订阅</string>
     <string name="rule_subscription_edit">编辑订阅</string>
     <string name="rule_subscription_name">名称</string>

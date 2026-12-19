@@ -154,7 +154,7 @@ fun OrbitalConnectButton(
             modifier = Modifier
                 .size(buttonSize)
                 .shadow(
-                    elevation = if (isActive) 14.dp else 8.dp,
+                    elevation = if (isActive) EmeraldElevation.Hero else EmeraldElevation.FloatingBar,
                     shape = CircleShape,
                     ambientColor = if (isActive) em.primary else Color.Black,
                     spotColor = if (isActive) em.primary else Color.Black,
@@ -168,8 +168,8 @@ fun OrbitalConnectButton(
                 val glyphR = this.size.minDimension * 0.16f
                 val strokeW = 3.2.dp.toPx()
                 val iconColor = when (state) {
-                    OrbitalState.CONNECTED -> em.primary
-                    OrbitalState.CONNECTING -> em.primaryGlow
+                    OrbitalState.CONNECTED -> em.primaryText
+                    OrbitalState.CONNECTING -> em.primarySolid
                     OrbitalState.IDLE -> em.textMuted
                 }
                 drawArc(
