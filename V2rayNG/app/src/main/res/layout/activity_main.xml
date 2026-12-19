@@ -126,15 +126,15 @@
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:gravity="center"
-                    android:minHeight="310dp"
+                    android:minHeight="252dp"
                     android:orientation="vertical"
-                    android:paddingTop="12dp"
-                    android:paddingBottom="12dp">
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp">
 
                     <com.v2ray.ang.ui.widget.OrbitalConnectButtonView
                         android:id="@+id/btn_orbital_connect"
-                        android:layout_width="216dp"
-                        android:layout_height="216dp" />
+                        android:layout_width="196dp"
+                        android:layout_height="196dp" />
 
                     <TextView
                         android:id="@+id/tv_connect_state"

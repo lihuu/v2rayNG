@@ -19,6 +19,7 @@
     <color name="em_divider">#EEF3F1</color>
 
     <color name="em_primary">#059669</color>
+    <color name="em_primary_solid">#047857</color>
     <color name="em_primary_glow">#10B981</color>
     <color name="em_primary_soft">#ECFDF5</color>
     <color name="em_primary_border">#A7F3D0</color>
@@ -31,7 +32,7 @@
     <color name="em_warn_soft">#FEF3C7</color>
     <color name="em_warn_text">#B45309</color>
     <color name="em_danger_soft">#FFF1F2</color>
-    <color name="em_danger_text">#E11D48</color>
+    <color name="em_danger_text">#BE123C</color>
     <color name="em_dark_pill">#0F172A</color>
     <color name="em_dark_pill_text">#FFFFFF</color>
 

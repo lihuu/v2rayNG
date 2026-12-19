@@ -17,6 +17,7 @@
     <color name="em_divider">#222F2A</color>
 
     <color name="em_primary">#34D399</color>
+    <color name="em_primary_solid">#059669</color>
     <color name="em_primary_glow">#10B981</color>
     <color name="em_primary_soft">#133025</color>
     <color name="em_primary_border">#1F5C44</color>
