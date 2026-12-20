@@ -1,0 +1,104 @@
+--- a/src/hev-socks5-session-tcp.c
++++ b/src/hev-socks5-session-tcp.c
+@@ -26,0 +27,2 @@
++
++#include "direct_hev.h"
+@@ -71,0 +74 @@
++            direct_hev_tcp_account (self, 0, (size_t)s);
+@@ -107,0 +111 @@
++            direct_hev_tcp_account (self, 1, (size_t)s);
+@@ -343,0 +348,2 @@
++    direct_hev_tcp_set_destination (self, pcb);
++
+--- a/src/hev-socks5-session-tcp.h
++++ b/src/hev-socks5-session-tcp.h
+@@ -35,0 +36,4 @@
++    unsigned char direct_family;
++    unsigned char direct_action;
++    unsigned short direct_port;
++    unsigned char direct_addr[16];
+--- a/src/hev-socks5-session-udp.c
++++ b/src/hev-socks5-session-udp.c
+@@ -29,0 +30,2 @@
++
++#include "direct_hev.h"
+@@ -551,0 +554,2 @@
++    direct_hev_udp_session_cleanup (self);
++
+--- a/src/hev-socks5-session-udp.h
++++ b/src/hev-socks5-session-udp.h
+@@ -35,0 +36 @@
++    void *direct_state;
+--- a/src/hev-socks5-session.c
++++ b/src/hev-socks5-session.c
+@@ -23,0 +24,2 @@
++#include "direct_hev.h"
++
+@@ -29,32 +31,2 @@
+-    HevSocks5SessionIface *iface;
+-    HevConfigServer *srv;
+-    int res;
+-
+-    LOG_D ("%p socks5 session run", self);
+-
+-    if (!hev_socks5_get_timeout (HEV_SOCKS5 (self)))
+-        return;
+-
+-    srv = hev_config_get_socks5_server ();
+-
+-    res = hev_socks5_client_connect (HEV_SOCKS5_CLIENT (self), srv->addr,
+-                                     srv->port);
+-    if (res < 0) {
+-        LOG_I ("%p socks5 session connect", self);
+-        return;
+-    }
+-
+-    if (srv->user && srv->pass) {
+-        hev_socks5_client_set_auth (HEV_SOCKS5_CLIENT (self), srv->user,
+-                                    srv->pass);
+-        LOG_D ("%p socks5 client auth %s:%s", self, srv->user, srv->pass);
+-    }
+-
+-    res = hev_socks5_client_handshake (HEV_SOCKS5_CLIENT (self), srv->pipeline);
+-    if (res < 0) {
+-        LOG_I ("%p socks5 session handshake", self);
+-        return;
+-    }
+-
+-    iface = HEV_OBJECT_GET_IFACE (self, HEV_SOCKS5_SESSION_TYPE);
+-    iface->splicer (self);
++    if (hev_socks5_get_timeout (HEV_SOCKS5 (self)))
++        direct_hev_session_run (self);
+--- a/src/hev-socks5-tunnel.c
++++ b/src/hev-socks5-tunnel.c
+@@ -47,0 +48,2 @@
++#include "direct_hev.h"
++
+@@ -67,4 +69,4 @@
+-static size_t stat_tx_packets;
+-static size_t stat_rx_packets;
+-static size_t stat_tx_bytes;
+-static size_t stat_rx_bytes;
++static _Atomic size_t stat_tx_packets;
++static _Atomic size_t stat_rx_packets;
++static _Atomic size_t stat_tx_bytes;
++static _Atomic size_t stat_rx_bytes;
+@@ -615,0 +618,4 @@
++#if defined(DIRECT_LOOPBACK_TEST)
++    /* Host loopback tests: keep 127.0.0.1/::1 out of the virtual netif. */
++    IP4_ADDR (&addr4, 198, 18, 0, 1);
++#else
+@@ -616,0 +623 @@
++#endif
+@@ -620,0 +628,6 @@
++#if defined(DIRECT_LOOPBACK_TEST)
++    ip6_addr_set_zero (&addr6);
++    ip6_addr_set_zone (&addr6, IP6_NO_ZONE);
++    addr6.addr[0] = PP_HTONL (0xfd000000UL);
++    addr6.addr[3] = PP_HTONL (0x00000001UL);
++#else
+@@ -621,0 +635 @@
++#endif
+@@ -840,0 +855,2 @@
++
++    direct_hev_on_ready ();
