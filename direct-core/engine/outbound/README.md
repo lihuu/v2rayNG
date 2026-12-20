@@ -22,6 +22,10 @@ VLESS + REALITY production client for one fixed target per connection.
 - TCP connect, REALITY/uTLS handshake and initial VLESS request share a bounded
   handshake timeout (`HandshakeTimeout`, also bounded by `ctx`). Failures close
   the socket. Returned connections serialize concurrent reads and writes.
+- `ClassifyError(err)` maps failures to fixed categories (`config`, `target`,
+  `vision_udp443`, `unsupported_build`, `network`, `tls`, `vless`, `timeout`,
+  `cancelled`, `other`) for privacy-safe aggregate diagnostics and never returns
+  endpoint or credential text.
 
 ## Dependencies and build tags
 

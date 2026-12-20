@@ -94,6 +94,8 @@ boolean startFromFile(String path, int tunFd);
 boolean stop();
 boolean isRunning();
 long[] getStats();                 // 16 项，见下表
+void setDiagnosticsEnabled(boolean enabled); // 默认关闭，仅独立测试包显式开启
+String getDiagnostics();           // 关闭时返回空串；开启时仅返回聚合 key=decimal 计数
 String validateConfig(String config); // 合法返回 null，否则错误消息
 String getLastError();
 ```
@@ -118,6 +120,7 @@ String getLastError();
   `[7] tcp_bytes_up [8] tcp_bytes_down`
   `[9] udp_direct [10] udp_reject [11] udp_drop [12] udp_reply`
   `[13] udp_bytes_up [14] udp_bytes_down [15] udp_targets_active`。
+- **诊断**：`setDiagnosticsEnabled`/`getDiagnostics` 与 JNI 默认关闭，不记录地址、域名、节点、凭证或内容；仅 `com.v2ray.ang.directtest` 测试开关会开启，日志标签 `DirectCoreDiag`。native 提供 `direct_core_set_diagnostics_enabled`/`direct_core_get_diagnostics` 供宿主和 JNI 使用。
 - **超时**：运行时 HEV 生成配置使用 connect 10s、TCP 读写 300s、UDP 新会话 10s、
   UDP 读写 60s；UDP 无响应/目标空闲按 HEV 的 UDP 超时回收并释放 fd。
 

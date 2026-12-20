@@ -48,9 +48,14 @@ class Flow:
         prefix = pack('!I', self.family) if sys.platform == 'darwin' else b''
         self.tun.send(prefix + ip + head + payload)
 
-    def reply(self, port):
-        until = time.monotonic() + 3
+    def reply(self, port, timeout=3):
+        until = time.monotonic() + timeout
         while time.monotonic() < until:
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                break
+            if not select.select([self.tun], [], [], remaining)[0]:
+                break
             packet = self.tun.recv(65536)
             if sys.platform == 'darwin':
                 packet = packet[4:]

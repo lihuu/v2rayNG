@@ -46,4 +46,31 @@ func DCEStop() {
 	active.Stop()
 }
 
+// DCESetDiagnosticsEnabled toggles aggregate diagnostics. Defaults to false.
+//
+//export DCESetDiagnosticsEnabled
+func DCESetDiagnosticsEnabled(enabled C.int) {
+	on := enabled != 0
+	active.SetDiagnosticsEnabled(on)
+	route.SetDiagnosticsEnabled(on)
+}
+
+// DCEGetDiagnostics writes a NUL-terminated privacy-safe key=value snapshot
+// into buf. It returns 0 on success and nonzero on invalid buffer/capacity.
+//
+//export DCEGetDiagnostics
+func DCEGetDiagnostics(buf *C.char, capacity C.int) C.int {
+	if buf == nil || capacity <= 0 {
+		return 1
+	}
+	text := active.Diagnostics()
+	if len(text)+1 > int(capacity) {
+		return 2
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(buf)), int(capacity))
+	copy(dst, text)
+	dst[len(text)] = 0
+	return 0
+}
+
 func main() {}

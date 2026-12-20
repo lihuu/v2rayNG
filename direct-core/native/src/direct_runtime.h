@@ -23,6 +23,11 @@ typedef struct
     uint64_t udp_reply;
     uint64_t udp_bytes_up;
     uint64_t udp_bytes_down;
+    uint64_t tcp_relay_open;
+    uint64_t tcp_relay_open_fail;
+    uint64_t udp_relay_open;
+    uint64_t udp_relay_open_fail;
+    uint64_t udp_relay_eof;
     int64_t udp_targets_active;
 } DirectCounters;
 
@@ -52,6 +57,12 @@ enum
     DIRECT_COUNTER_UDP_REPLY,
     DIRECT_COUNTER_UDP_BYTES_UP,
     DIRECT_COUNTER_UDP_BYTES_DOWN,
+    DIRECT_COUNTER_TCP_RELAY_OPEN,
+    DIRECT_COUNTER_TCP_RELAY_OPEN_FAIL,
+    DIRECT_COUNTER_UDP_RELAY_OPEN,
+    DIRECT_COUNTER_UDP_RELAY_OPEN_FAIL,
+    DIRECT_COUNTER_UDP_RELAY_EOF,
+    DIRECT_COUNTER_COUNT,
 };
 
 /*

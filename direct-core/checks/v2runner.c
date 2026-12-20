@@ -14,6 +14,7 @@ int main (int argc, char **argv)
         return 1;
     int fd = atoi (argv[1]);
     signal (SIGPIPE, SIG_IGN);
+    direct_core_set_diagnostics_enabled (1);
     if (!direct_core_start_engine (config, fd, err, sizeof (err)))
         return 2;
     if (direct_guard_mark_excluded (fd) ||
@@ -29,6 +30,15 @@ int main (int argc, char **argv)
         puts ("ready");
         fflush (stdout);
         getchar ();
+        {
+            char diag[4096];
+            if (direct_core_get_diagnostics (diag, sizeof (diag)) != 0)
+                return 7;
+            if (diag[0]) {
+                printf ("diag %s\n", diag);
+                fflush (stdout);
+            }
+        }
         if (direct_core_stop () || direct_core_is_running () || fcntl (fd, F_GETFD) < 0)
             return 6;
     }

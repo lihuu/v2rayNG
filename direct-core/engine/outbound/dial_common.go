@@ -17,6 +17,9 @@ var (
 	// with_utls tag required by REALITY and VLESS Vision.
 	ErrUnsupportedBuild = errors.New("outbound: built without with_utls; rebuild with -tags with_utls")
 	errDatagramTooLarge = errors.New("outbound: UDP datagram exceeds 65535 bytes")
+	errOutboundConfig   = errors.New("outbound: invalid configuration")
+	errOutboundTarget   = errors.New("outbound: invalid target")
+	errVisionUDP443     = errors.New("outbound: xtls-rprx-vision does not support UDP target port 443")
 	errTargetPort       = errors.New("outbound: target port out of range")
 	errTargetNetwork    = errors.New("outbound: network must be tcp or udp")
 	errTargetFormat     = errors.New("outbound: target must be host:port")

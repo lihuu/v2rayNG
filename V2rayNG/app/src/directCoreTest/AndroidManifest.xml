@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:label="@string/direct_core_test_app_name"
+        tools:replace="android:label">
+
+        <activity
+            android:name=".ui.mobile.DirectCoreTestActivity"
+            android:exported="false"
+            android:label="@string/direct_core_test_title" />
+    </application>
+</manifest>

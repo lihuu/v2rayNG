@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import libv2ray.CoreCallbackHandler
@@ -43,6 +44,12 @@ import libv2ray.CoreController
 import libv2ray.ProcessFinder
 import java.lang.ref.SoftReference
 import java.net.InetSocketAddress
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 object CoreServiceManager {
 
@@ -60,6 +67,13 @@ object CoreServiceManager {
     /** Tun descriptor the core was started with, null in the proxy only and root run modes. */
     private var currentVpnInterface: ParcelFileDescriptor? = null
 
+    private val directCoreController = DirectCoreBackendController(AndroidDirectCoreRuntime)
+    private val directCoreExecutorLock = Any()
+    private var directCoreExecutor: ExecutorService? = null
+
+    internal const val DIRECT_CORE_OP_TIMEOUT_MS = 10_000L
+    internal const val DIRECT_CORE_DIAGNOSTICS_INTERVAL_MS = 5_000L
+
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
             field = value
@@ -75,7 +89,27 @@ object CoreServiceManager {
      * Checks if the V2Ray service is running.
      * @return True if the service is running, false otherwise.
      */
-    fun isRunning() = coreController.isRunning
+    fun isRunning(): Boolean {
+        if (directCoreController.isActive()) return directCoreController.isRunning()
+        return coreController.isRunning
+    }
+
+    internal fun isDirectCoreExperimentalOptedIn(guid: String? = MmkvManager.getSelectServer()): Boolean =
+        DirectCoreExperimentalGate.isOptedIn(guid)
+
+    internal fun isDirectCoreExperimentalActive(): Boolean = directCoreController.isActive()
+
+    internal fun stopDirectCoreBackend(): Boolean {
+        if (!directCoreController.isActive()) return true
+        return try {
+            runDirectCoreBlocking("stop") {
+                emitDirectCoreDiagnostics("stop")
+                directCoreController.stop()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     /**
      * Gets the name of the currently running server.
@@ -88,7 +122,10 @@ object CoreServiceManager {
      * `registerReceiver(Context, BroadcastReceiver, IntentFilter, int)`.
      * Starts the V2Ray core service.
      */
-    fun startCoreLoop(vpnInterface: ParcelFileDescriptor?): Boolean {
+    fun startCoreLoop(
+        vpnInterface: ParcelFileDescriptor?,
+        forceDirectCore: Boolean = false,
+    ): Boolean {
         if (isRunning()) {
             LogUtil.w(AppConfig.TAG, "StartCore-Manager: Core already running")
             return false
@@ -101,7 +138,7 @@ object CoreServiceManager {
         }
 
         try {
-            doStartCoreLoop(service, vpnInterface)
+            doStartCoreLoop(service, vpnInterface, forceDirectCore)
             return true
         } catch (e: Exception) {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
@@ -113,7 +150,11 @@ object CoreServiceManager {
     }
 
     @Throws(Exception::class)
-    private fun doStartCoreLoop(service: Service, vpnInterface: ParcelFileDescriptor?) {
+    private fun doStartCoreLoop(
+        service: Service,
+        vpnInterface: ParcelFileDescriptor?,
+        forceDirectCore: Boolean,
+    ) {
         val mFilter = IntentFilter(AppConfig.BROADCAST_ACTION_SERVICE)
         mFilter.addAction(Intent.ACTION_SCREEN_ON)
         mFilter.addAction(Intent.ACTION_SCREEN_OFF)
@@ -121,14 +162,31 @@ object CoreServiceManager {
         ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
 
         currentVpnInterface = vpnInterface
-        launchCore(service, vpnInterface)
+        launchCore(service, vpnInterface, forceDirectCore = forceDirectCore)
         startNetworkMonitor(service)
     }
 
     @Throws(Exception::class)
-    private fun launchCore(service: Service, vpnInterface: ParcelFileDescriptor?, isReload: Boolean = false) {
+    private fun launchCore(
+        service: Service,
+        vpnInterface: ParcelFileDescriptor?,
+        isReload: Boolean = false,
+        forceDirectCore: Boolean = false,
+    ) {
         val guid = MmkvManager.getSelectServer() ?: error("No server selected")
         val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
+
+        val gateMode = DirectCoreExperimentalGate.mode(guid)
+        if (forceDirectCore || gateMode != null) {
+            launchDirectCore(
+                service = service,
+                vpnInterface = vpnInterface,
+                config = config,
+                isReload = isReload,
+                blankRules = gateMode == DirectCoreGateMode.BLANK_RULES,
+            )
+            return
+        }
 
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
         val result = CoreConfigManager.getV2rayConfig(service, guid)
@@ -184,6 +242,133 @@ object CoreServiceManager {
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
     }
 
+    @Throws(Exception::class)
+    private fun launchDirectCore(
+        service: Service,
+        vpnInterface: ParcelFileDescriptor?,
+        config: ProfileItem,
+        isReload: Boolean,
+        blankRules: Boolean,
+    ) {
+        val pfd = vpnInterface ?: error("direct-core: VPN interface is required")
+        if (!config.browserDialerMode.isNullOrBlank()) {
+            error("direct-core: browser dialer is unsupported")
+        }
+        val result = try {
+            runDirectCoreBlocking("start") {
+                val prepared = when (val built = buildDirectCoreConfig(service, config, blankRules)) {
+                    is DirectCoreProfileMapper.Result.Success -> built.json
+                    is DirectCoreProfileMapper.Result.Failure -> {
+                        if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) {
+                            android.util.Log.e("DirectCoreTest", built.message)
+                        }
+                        throw IllegalStateException(built.message)
+                    }
+                }
+                if (Thread.currentThread().isInterrupted) {
+                    throw IllegalStateException("direct-core: start cancelled")
+                }
+                if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) {
+                    val modeLabel = if (blankRules) "blank-rules" else "compat-rules"
+                    android.util.Log.i("DirectCoreTest", "profile validation passed mode=$modeLabel; starting native backend")
+                }
+                val diagnosticsEnabled = DirectCoreTestSelection.resolveDiagnosticsEnabled(
+                    DirectCoreTestSelection.isAvailable(),
+                    DirectCoreTestSelection.isDiagnosticsEnabled(),
+                )
+                directCoreController.setDiagnosticsEnabled(diagnosticsEnabled)
+                directCoreController.start(prepared, pfd.fd)
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException(e.message ?: "direct-core: start failed", e)
+        }
+        if (result is DirectCoreStartResult.Failure) {
+            if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.e("DirectCoreTest", "native backend start failed")
+            throw IllegalStateException(result.message)
+        }
+
+        currentConfig = config
+        NotificationManager.showNotification(currentConfig)
+        if (!isReload) {
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+        }
+        NotificationManager.startSpeedNotification()
+        if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCoreTest", "native backend started")
+        if (DirectCoreTestSelection.isAvailable()) {
+            startDirectCoreDiagnosticsLogging()
+        }
+        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Direct-core backend started")
+    }
+
+    private fun emitDirectCoreDiagnostics(phase: String) {
+        if (!DirectCoreTestSelection.isAvailable() || !DirectCoreTestSelection.isDiagnosticsEnabled()) return
+        if (!directCoreController.isActive()) return
+        val line = DirectCoreDiagnostics.formatLogLine(phase, directCoreController.diagnostics()) ?: return
+        android.util.Log.i(DirectCoreDiagnostics.TAG, line)
+    }
+
+    private fun startDirectCoreDiagnosticsLogging() {
+        connectionTestScope.launch {
+            if (!DirectCoreTestSelection.isDiagnosticsEnabled()) return@launch
+            emitDirectCoreDiagnostics("start")
+            while (isActive) {
+                delay(DIRECT_CORE_DIAGNOSTICS_INTERVAL_MS)
+                if (!directCoreController.isActive()) break
+                emitDirectCoreDiagnostics("periodic")
+            }
+        }
+    }
+
+    private fun buildDirectCoreConfig(
+        service: Service,
+        profile: ProfileItem,
+        blankRules: Boolean,
+    ): DirectCoreProfileMapper.Result {
+        val dnsUpstream = SettingsManager.getDomesticDnsServers()
+            .firstNotNullOfOrNull { DirectCoreProfileMapper.normalizeUpstreamOrNull(it) }
+            ?: return DirectCoreProfileMapper.failure("direct-core: literal DNS upstream is required")
+        return DirectCoreConfigPlanner.build(
+            profile = profile,
+            blankRules = blankRules,
+            dnsUpstream = dnsUpstream,
+            mtu = SettingsManager.getVpnMtu(),
+            loadLegacyRules = { MmkvManager.decodeRoutingRulesets().orEmpty() },
+            resolveOutboundProfiles = { rules, selected ->
+                DirectCoreConfigPlanner.resolveLegacyOutboundProfiles(rules, selected) { tag ->
+                    SettingsManager.getProfileEntriesViaRemarks(tag).map { it.profile }
+                }
+            },
+            endpointResolver = AndroidDirectCoreEndpointResolver(service),
+            isCancelled = { Thread.currentThread().isInterrupted },
+        )
+    }
+
+    private fun directCoreExecutor(): ExecutorService {
+        return synchronized(directCoreExecutorLock) {
+            directCoreExecutor?.takeIf { !it.isShutdown }
+                ?: Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "direct-core-vpn").apply { isDaemon = true }
+                }.also { directCoreExecutor = it }
+        }
+    }
+
+    private fun <T> runDirectCoreBlocking(operation: String, block: () -> T): T {
+        val future = directCoreExecutor().submit(Callable { block() })
+        return try {
+            future.get(DIRECT_CORE_OP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            future.cancel(true)
+            throw IllegalStateException("direct-core: $operation timed out")
+        } catch (e: ExecutionException) {
+            val cause = e.cause
+            if (cause is Exception) throw cause
+            throw IllegalStateException("direct-core: $operation failed", cause)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("direct-core: $operation interrupted")
+        }
+    }
+
     /**
      * Stops the V2Ray core service.
      * Unregisters broadcast receivers, stops notifications, and shuts down plugins.
@@ -197,7 +382,14 @@ object CoreServiceManager {
         networkMonitor = null
         currentVpnInterface = null
 
-        if (isRunning()) {
+        if (directCoreController.isActive()) {
+            if (!stopDirectCoreBackend()) {
+                LogUtil.e(
+                    AppConfig.TAG,
+                    "StartCore-Manager: direct-core stop failed mode=VPN phase=stop"
+                )
+            }
+        } else if (isRunning()) {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     coreController.stopLoop()
@@ -264,8 +456,15 @@ object CoreServiceManager {
             connectionTestScope.coroutineContext.cancelChildren()
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
 
-            coreController.stopLoop()
-            launchCore(service, tunFd, isReload = true)
+            if (directCoreController.isActive()) {
+                if (!stopDirectCoreBackend()) {
+                    throw IllegalStateException("direct-core: stop failed during reload")
+                }
+                launchCore(service, tunFd, isReload = true, forceDirectCore = true)
+            } else {
+                coreController.stopLoop()
+                launchCore(service, tunFd, isReload = true)
+            }
 
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             true
@@ -284,6 +483,8 @@ object CoreServiceManager {
      * Go side format: tag,direction,value;tag,direction,value;
      */
     fun queryAllOutboundTrafficStats(): List<OutboundTrafficStat> {
+        // Direct-core does not expose Xray traffic-stat tags; never query the stopped Xray core.
+        if (directCoreController.isActive()) return emptyList()
         // The stats manager is gone once the core stops, querying it then reaches into freed state.
         if (!isRunning()) return emptyList()
 
@@ -318,6 +519,10 @@ object CoreServiceManager {
      */
     private fun measureV2rayDelay(requestId: String) {
         val service = getService() ?: return
+        if (directCoreController.isActive()) {
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
+            return
+        }
         if (!isRunning() || isReloading) {
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
             return

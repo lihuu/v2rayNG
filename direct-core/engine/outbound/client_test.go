@@ -378,6 +378,9 @@ func TestDialUDPVisionRejectsPort443(t *testing.T) {
 	if !errors.Is(err, errVisionUDP443) {
 		t.Fatalf("expected Vision UDP/443 rejection, got %v", err)
 	}
+	if got := ClassifyError(err); got != "vision_udp443" {
+		t.Fatalf("ClassifyError = %q", got)
+	}
 }
 
 func TestDialAuthenticationFailures(t *testing.T) {

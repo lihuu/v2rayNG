@@ -17,6 +17,8 @@ import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.contracts.Tun2SocksControl
 import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.core.DirectCoreTestSelection
+import com.v2ray.ang.directcore.DirectCoreVpn
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
@@ -30,6 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 @SuppressLint("VpnServicePolicy")
 class CoreVpnService : VpnService(), ServiceControl {
     private lateinit var mInterface: ParcelFileDescriptor
+    private var directCoreInterface = false
+    private var directCoreMode = false
     private var isRunning = false
     private var tun2SocksService: Tun2SocksControl? = null
     private val isStartingLock = AtomicBoolean(false)
@@ -61,8 +65,19 @@ class CoreVpnService : VpnService(), ServiceControl {
         // set to false at the start of stopAllService(), so this guard prevents a double-close.
         if (isRunning) {
             try {
+                if (CoreServiceManager.isDirectCoreExperimentalActive()) {
+                    // Keep the TUN fd alive until the direct-core worker has stopped so Go
+                    // cannot use a closed or recycled descriptor. The stop runs on the
+                    // CoreServiceManager worker and is bounded by DIRECT_CORE_OP_TIMEOUT_MS.
+                    if (!CoreServiceManager.stopDirectCoreBackend()) {
+                        LogUtil.e(
+                            AppConfig.TAG,
+                            "StartCore-VPN: direct-core stop failed mode=VPN phase=onDestroy"
+                        )
+                    }
+                }
                 if (::mInterface.isInitialized) {
-                    mInterface.close()
+                    closeVpnInterface()
                     LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
                 }
             } catch (e: Exception) {
@@ -70,12 +85,19 @@ class CoreVpnService : VpnService(), ServiceControl {
             }
         }
 
+        DirectCoreTestSelection.clearServiceGate()
         unlockStart()
         NotificationManager.cancelNotification()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         NotificationManager.ensureForeground()
+        if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
+            // The explicit local test selection lives in this package's settings. Apply it to the
+            // process-local Gate here, in the VPN service process, before choosing the VPN mode.
+            val enabled = DirectCoreTestSelection.applyToServiceGate(MmkvManager.getSelectServer())
+            android.util.Log.i("DirectCoreTest", "service start: experimental=$enabled")
+        }
         // Always-on VPN restarts from OS deliver intent.action == SERVICE_INTERFACE or null intent.
         // Reset any stuck start lock left by a killed process to allow setupVpnService() to run.
         val isSystemVpnStart = intent == null || intent.action == SERVICE_INTERFACE
@@ -106,7 +128,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Interface not initialized")
             return
         }
-        if (!CoreServiceManager.startCoreLoop(mInterface)) {
+        if (!CoreServiceManager.startCoreLoop(mInterface, directCoreMode)) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start core loop")
             stopAllService()
             return
@@ -140,6 +162,7 @@ class CoreVpnService : VpnService(), ServiceControl {
     private fun setupVpnService(): Boolean {
         val prepare = prepare(this)
         if (prepare != null) {
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.e("DirectCoreTest", "VPN permission not granted")
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Permission not granted")
             return false
         }
@@ -159,17 +182,35 @@ class CoreVpnService : VpnService(), ServiceControl {
      */
     private fun configureVpnService(): Boolean {
         val builder = Builder()
+        directCoreMode = false
+        val experimentalDirectCore = CoreServiceManager.isDirectCoreExperimentalOptedIn()
+        if (experimentalDirectCore) {
+            // The direct-core backend does not run the local Xray HTTP/SOCKS inbounds and does
+            // not apply per-app rules itself. Fail explicitly instead of silently dropping them.
+            val requirementError = DirectCoreVpnPolicy.experimentalRequirementError(
+                perAppProxyEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY) == true,
+                appendHttpProxyEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY) == true,
+            )
+            if (requirementError != null) {
+                if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.e("DirectCoreTest", requirementError)
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: $requirementError")
+                return false
+            }
+        }
+        directCoreMode = experimentalDirectCore
 
         // Configure network settings (addresses, routing and DNS)
         configureNetworkSettings(builder)
 
         // Configure app-specific settings (session name and per-app proxy)
-        configurePerAppProxy(builder)
+        if (!experimentalDirectCore) {
+            configurePerAppProxy(builder)
+        }
 
         // Close the old interface since the parameters have been changed
         try {
             if (::mInterface.isInitialized) {
-                mInterface.close()
+                closeVpnInterface()
             }
         } catch (e: Exception) {
             LogUtil.w(AppConfig.TAG, "Failed to close old interface", e)
@@ -180,10 +221,24 @@ class CoreVpnService : VpnService(), ServiceControl {
 
         // Create a new interface using the builder and save the parameters
         try {
-            mInterface = builder.establish()!!
+            val established = if (experimentalDirectCore) {
+                DirectCoreVpn.establishGuarded(builder, this)
+            } else {
+                builder.establish()
+            }
+            if (established == null) {
+                if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.e("DirectCoreTest", "VPN interface establish returned null")
+                LogUtil.e(AppConfig.TAG, "Failed to establish VPN interface")
+                stopAllService()
+                return false
+            }
+            mInterface = established
+            directCoreInterface = experimentalDirectCore
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCoreTest", "VPN interface established: experimental=$experimentalDirectCore")
             isRunning = true
             return true
         } catch (e: Exception) {
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.e("DirectCoreTest", "VPN interface establish exception: ${e.javaClass.simpleName}")
             LogUtil.e(AppConfig.TAG, "Failed to establish VPN interface", e)
             stopAllService()
         }
@@ -303,7 +358,12 @@ class CoreVpnService : VpnService(), ServiceControl {
      * Starts the tun2socks process with the appropriate parameters.
      */
     private fun runTun2socks() {
-        if (SettingsManager.isUsingHevTun()) {
+        // direct-core owns its HEV/lwIP worker and reads the TUN descriptor directly.
+        if (DirectCoreVpnPolicy.shouldStartHevSocksTunnel(
+                directCoreMode = directCoreMode,
+                usingHevTun = SettingsManager.isUsingHevTun(),
+            )
+        ) {
             tun2SocksService = TProxyService(
                 context = applicationContext,
                 vpnInterface = mInterface,
@@ -324,13 +384,17 @@ class CoreVpnService : VpnService(), ServiceControl {
 //        saveVpnNetworkInfo(configName, info)
         unlockStart()
         isRunning = false
+        directCoreMode = false
 
         tun2SocksService?.stopTun2Socks()
         tun2SocksService = null
 
         RootLanSharing.stopClientSharing(this)
 
+        // The direct-core stop is executed on CoreServiceManager's worker (bounded by
+        // DIRECT_CORE_OP_TIMEOUT_MS) and must finish before mInterface is closed below.
         CoreServiceManager.stopCoreLoop()
+        DirectCoreTestSelection.clearServiceGate()
 
         if (isForced) {
             //stopSelf has to be called ahead of mInterface.close(). otherwise v2ray core cannot be stooped
@@ -351,12 +415,23 @@ class CoreVpnService : VpnService(), ServiceControl {
 
             try {
                 if (::mInterface.isInitialized) {
-                    mInterface.close()
+                    closeVpnInterface()
                     LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed")
                 }
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface", e)
             }
+        }
+    }
+
+    private fun closeVpnInterface() {
+        val pfd = mInterface
+        val guarded = directCoreInterface
+        directCoreInterface = false
+        if (guarded) {
+            DirectCoreVpn.closeGuarded(pfd)
+        } else {
+            pfd.close()
         }
     }
 

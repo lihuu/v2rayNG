@@ -35,6 +35,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
 static DirectWorker g_worker;
 static atomic_int g_running;
+static atomic_int g_diag_enabled;
 static char g_last_error[256];
 
 static void
@@ -313,6 +314,78 @@ int
 direct_core_is_running (void)
 {
     return atomic_load_explicit (&g_running, memory_order_acquire);
+}
+
+int
+direct_core_set_diagnostics_enabled (int enabled)
+{
+    atomic_store_explicit (&g_diag_enabled, enabled ? 1 : 0,
+                           memory_order_release);
+    direct_relay_diagnostics_set (enabled ? 1 : 0);
+    return 0;
+}
+
+int
+direct_core_get_diagnostics (char *buf, size_t len)
+{
+    size_t tx_packets = 0, tx_bytes = 0, rx_packets = 0, rx_bytes = 0;
+    DirectCounters c;
+    char gobuf[4096];
+    size_t used;
+    int n;
+
+    if (!buf || len == 0)
+        return -1;
+    buf[0] = '\0';
+    if (!atomic_load_explicit (&g_diag_enabled, memory_order_acquire))
+        return 0;
+    memset (&c, 0, sizeof (c));
+    hev_socks5_tunnel_stats (&tx_packets, &tx_bytes, &rx_packets, &rx_bytes);
+    direct_runtime_counters_get (&c);
+    n = snprintf (
+        buf, len,
+        "tun_in_packets=%zu tun_in_bytes=%zu tun_out_packets=%zu "
+        "tun_out_bytes=%zu tcp_direct=%llu tcp_reject=%llu "
+        "tcp_connect_fail=%llu tcp_relay_open=%llu tcp_relay_open_fail=%llu "
+        "tcp_bytes_up=%llu tcp_bytes_down=%llu udp_direct=%llu "
+        "udp_reject=%llu udp_drop=%llu udp_reply=%llu udp_relay_open=%llu "
+        "udp_relay_open_fail=%llu udp_relay_eof=%llu udp_bytes_up=%llu "
+        "udp_bytes_down=%llu udp_targets_active=%lld",
+        tx_packets, tx_bytes, rx_packets, rx_bytes,
+        (unsigned long long)c.tcp_direct,
+        (unsigned long long)c.tcp_reject,
+        (unsigned long long)c.tcp_connect_fail,
+        (unsigned long long)c.tcp_relay_open,
+        (unsigned long long)c.tcp_relay_open_fail,
+        (unsigned long long)c.tcp_bytes_up,
+        (unsigned long long)c.tcp_bytes_down,
+        (unsigned long long)c.udp_direct,
+        (unsigned long long)c.udp_reject,
+        (unsigned long long)c.udp_drop,
+        (unsigned long long)c.udp_reply,
+        (unsigned long long)c.udp_relay_open,
+        (unsigned long long)c.udp_relay_open_fail,
+        (unsigned long long)c.udp_relay_eof,
+        (unsigned long long)c.udp_bytes_up,
+        (unsigned long long)c.udp_bytes_down,
+        (long long)c.udp_targets_active);
+    if (n < 0 || (size_t)n >= len) {
+        buf[0] = '\0';
+        return -1;
+    }
+    gobuf[0] = '\0';
+    if (direct_relay_diagnostics_get (gobuf, (int)sizeof (gobuf)) == 0 &&
+        gobuf[0]) {
+        used = (size_t)n;
+        if (used + 2 >= len)
+            return -1;
+        n = snprintf (buf + used, len - used, " %s", gobuf);
+        if (n < 0 || used + (size_t)n >= len) {
+            buf[0] = '\0';
+            return -1;
+        }
+    }
+    return 0;
 }
 
 void

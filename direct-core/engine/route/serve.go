@@ -56,18 +56,22 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 		ctx = context.Background()
 	}
 	if network != "tcp" && network != "udp" {
+		e.diag.incInvalid()
 		return errors.New("route: unsupported network")
 	}
+	e.diag.incServe(network)
 	if e.isClosed() {
 		return errClosed
 	}
 
 	host, portStr, err := net.SplitHostPort(target)
 	if err != nil || host == "" {
+		e.diag.incInvalid()
 		return errors.New("route: invalid target")
 	}
 	port, ok := parsePort(portStr)
 	if !ok {
+		e.diag.incInvalid()
 		return errors.New("route: invalid target port")
 	}
 	portStr = strconv.Itoa(port)
@@ -120,15 +124,16 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 		if slot, fakeSpace := fakeSlotFromAddr(addr); fakeSpace {
 			domain, ok := e.fake.lookupSlot(slot)
 			if !ok {
+				e.diag.incRoute(network, actionReject)
 				return errRejected
 			}
 			// FakeIP reverse always routes by domain, never by IP rules.
-			dest = e.matchDomain(domain)
+			dest = e.matchDomainConn(domain, network, port)
 			dialHost = domain
 			isDomain = true
 			preferV4 = addr.Is4()
 		} else {
-			dest = e.matchIP(addr)
+			dest = e.matchIPConn(addr, network, port)
 			dialHost = addr.String()
 			directAddr = addr
 			haveDirectIP = true
@@ -138,7 +143,7 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 		if err != nil {
 			return errors.New("route: invalid target host")
 		}
-		dest = e.matchDomain(name)
+		dest = e.matchDomainConn(name, network, port)
 		dialHost = name
 		isDomain = true
 	}
@@ -146,8 +151,10 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 	var remote net.Conn
 	switch dest.kind {
 	case actionReject:
+		e.diag.incRoute(network, actionReject)
 		return errRejected
 	case actionProxy:
+		e.diag.incRoute(network, actionProxy)
 		if serveCtx.Err() != nil {
 			return serveCtx.Err()
 		}
@@ -155,12 +162,15 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 		targetAddr := net.JoinHostPort(dialHost, portStr)
 		remote, err = dialer(serveCtx, dest.proxy, network, targetAddr)
 		if err != nil {
+			e.diag.incProxyDialErr(network, err)
 			if serveCtx.Err() != nil {
 				return serveCtx.Err()
 			}
 			return err
 		}
+		e.diag.incProxyDialOK(network)
 	case actionDirect:
+		e.diag.incRoute(network, actionDirect)
 		if serveCtx.Err() != nil {
 			return serveCtx.Err()
 		}
@@ -178,6 +188,7 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 			return err
 		}
 	default:
+		e.diag.incInvalid()
 		return errors.New("route: invalid route action")
 	}
 	if remote == nil {
@@ -193,10 +204,16 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 	if e.isClosed() {
 		return errClosed
 	}
+	var relayErr error
 	if network == "tcp" {
-		return relayTCP(serveCtx, local, remote, sess)
+		relayErr = relayTCP(serveCtx, local, remote, sess)
+	} else {
+		relayErr = relayUDP(serveCtx, local, remote, sess)
 	}
-	return relayUDP(serveCtx, local, remote, sess)
+	if dest.kind == actionProxy {
+		e.diag.incProxyRelay(network, relayErr)
+	}
+	return relayErr
 }
 
 func parsePort(s string) (int, bool) {
@@ -283,6 +300,7 @@ func (e *Engine) serveDNSTCP(ctx context.Context, local net.Conn) error {
 			}
 			return errors.New("route: truncated DNS TCP message")
 		}
+		e.diag.incDNSQuery("tcp")
 		resp, err := e.handleDNSQuery(msg)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -328,6 +346,7 @@ func (e *Engine) serveDNSUDP(ctx context.Context, local net.Conn) error {
 			}
 			return err
 		}
+		e.diag.incDNSQuery("udp")
 		resp, err := e.handleDNSQuery(buf[:n])
 		if err != nil {
 			if ctx.Err() != nil {

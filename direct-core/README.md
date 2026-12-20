@@ -20,6 +20,12 @@ WITH_ENGINE=1 OUTPUT_DIR="$(mktemp -d)" bash direct-core/package-android.sh
 
 Android 消费方需要声明 INTERNET、获得 VPN 授权，用全新 Builder 设置与 JSON 一致的 MTU、双栈地址、IPv4/IPv6 默认路由和 VPN 内 DNS 地址。通过 DirectCoreVpn.establishGuarded(builder, service) 排除自身，返回非空后调用 DirectCore.startEngine(json, pfd.getFd())。启动失败要报告错误并释放此次创建的描述符，禁止自动切换到 v1。正常停止、撤销或换配置时，先在工作线程调用 DirectCore.stop()，再 DirectCoreVpn.closeGuarded(pfd)。不要把含 UUID 的 JSON 写入日志。接入前需单独验证与现有 Go 运行时共存及 Android 动态加载。
 
+### 规则集刷新
+
+逐行规则格式见[配置及规则](engine/route/README.md#逐行规则v2)。Go 只接收快照，不访问订阅地址。消费方可在工作线程主动调用 `RuleSubscriptions.refresh(sources, current, validator)`：`sources` 为规则集标识到 HTTPS 地址的映射，`current` 为旧快照。调用方可通过 `validator` 校验候选快照和完整配置，成功返回后再替换旧快照并将新快照填入 `ruleSets`。下载或校验失败时继续使用旧快照，不应用部分结果。工具不持久化、不定时刷新，也不重启内核。
+
+`WITH_ENGINE=1 bash direct-core/checks/check.sh` 会先用 Java 11 兼容模式运行订阅测试。测试使用模拟连接，不访问真实规则源。
+
 ## v1 · 仅直连配置
 
 Go 在启动前把 JSON 编译为行格式，C 再校验并执行首条匹配。支持 IP 网段和 TCP、UDP 或任意协议（目前只处理 TCP 和 UDP）。显式设置 default。测试建议用 reject，避免意外放行。配置示例只允许文档网段，用于校验格式。

@@ -35,14 +35,16 @@ func TestTunnelToVision(t *testing.T) {
 	} else {
 		t.Logf("%s", b)
 	}
-	for _, item := range []struct {
-		s    *testServer
-		host string
-		port uint16
-	}{
-		{primary, "fallback.test", 8443}, {secondary, "named.test", 8444},
-	} {
-		for i := 0; i < 2; i++ {
+	for i := 0; i < 2; i++ {
+		for _, item := range []struct {
+			s    *testServer
+			host string
+			port uint16
+		}{
+			{primary, "fallback.test", 8443},
+			{primary, "fallback.test", 443},
+			{secondary, "named.test", 8444},
+		} {
 			select {
 			case d := <-item.s.destinations:
 				if d.Fqdn != item.host || d.Port != item.port {
@@ -51,6 +53,13 @@ func TestTunnelToVision(t *testing.T) {
 			default:
 				t.Fatal("destination not received")
 			}
+		}
+	}
+	for _, s := range []*testServer{primary, secondary} {
+		select {
+		case d := <-s.destinations:
+			t.Fatalf("unexpected extra destination %v (UDP/443 must not reach proxy)", d)
+		default:
 		}
 	}
 }

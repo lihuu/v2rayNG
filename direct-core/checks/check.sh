@@ -8,6 +8,14 @@ test "$(git -C "$src" rev-parse HEAD)" = 74a76b9eca60f34b72f333f8664d353a0c9adf2
 test -f "$src/third-part/lwip/src/core/udp.c"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/direct-check.XXXXXX")
 echo "Working directory $tmp"
+if [[ ${WITH_ENGINE:-0} == 1 ]]; then
+    java_bin=${JAVA_HOME:+$JAVA_HOME/bin/}
+    mkdir -p "$tmp/subscriptions"
+    "${java_bin}javac" --release 11 -d "$tmp/subscriptions" \
+        "$base/native/android/com/v2ray/ang/directcore/RuleSubscriptions.java" \
+        "$base/checks/CheckSubscriptions.java"
+    "${java_bin}java" -cp "$tmp/subscriptions" com.v2ray.ang.directcore.CheckSubscriptions
+fi
 (cd policy && go build -o "$tmp/direct-policy" ./cmd/direct-policy)
 cc -shared -fPIC -pthread native/src/{direct_runtime,direct_config}.c -o "$tmp/policy.so"
 python3 checks/contract.py "$tmp/direct-policy" "$tmp/policy.so"

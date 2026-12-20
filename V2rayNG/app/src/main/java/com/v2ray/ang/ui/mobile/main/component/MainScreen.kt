@@ -1099,6 +1099,27 @@ private fun SettingsTabContent(
             )
         }
 
+        if (BuildConfig.DIRECT_CORE_TEST_BUILD &&
+            BuildConfig.APPLICATION_ID == "com.v2ray.ang.directtest"
+        ) {
+            SettingsSectionLabel(stringResource(R.string.title_direct_core_test))
+            SettingsCardGroup {
+                SettingsCardRow(
+                    R.drawable.ic_source_code_24dp,
+                    stringResource(R.string.title_direct_core_test),
+                    null,
+                    onClick = {
+                        context.startActivity(
+                            Intent().setClassName(
+                                context.packageName,
+                                "com.v2ray.ang.ui.mobile.DirectCoreTestActivity",
+                            )
+                        )
+                    },
+                )
+            }
+        }
+
         // Core status mint banner (tonal fill only, no competing colored stroke §8.5.1)
         Surface(
             modifier = Modifier.fillMaxWidth().clickable { onNavigate(MainDestination.Logcat) },

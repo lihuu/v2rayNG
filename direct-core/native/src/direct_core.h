@@ -26,6 +26,8 @@ int direct_core_start_file (const char *path, int tun_fd, char *err,
 int direct_core_stop (void);
 int direct_core_is_running (void);
 void direct_core_get_stats (int64_t out[DIRECT_CORE_STATS_COUNT]);
+int direct_core_set_diagnostics_enabled (int enabled);
+int direct_core_get_diagnostics (char *buf, size_t len);
 void direct_core_last_error (char *err, size_t err_len);
 void direct_core_set_error (const char *msg);
 

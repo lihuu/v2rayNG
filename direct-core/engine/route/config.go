@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,14 +68,34 @@ type destination struct {
 }
 
 type domainRule struct {
-	suffix bool
-	value  string
-	dest   destination
+	suffix  bool
+	keyword bool
+	value   string
+	re      *regexp.Regexp
+	dest    destination
+	order   int
+	limit   matchLimit
+	never   bool
 }
 
 type ipRule struct {
 	prefix netip.Prefix
 	dest   destination
+	order  int
+	limit  matchLimit
+	never  bool
+}
+
+type genericRule struct {
+	dest  destination
+	order int
+	limit matchLimit
+}
+
+type orderedRule struct {
+	order int
+	dest  destination
+	limit matchLimit
 }
 
 // DialFunc is the signature of outbound.Dial. Tests and embedders may inject
@@ -84,17 +105,25 @@ type DialFunc func(ctx context.Context, cfg outbound.Config, network, target str
 // Engine is a compiled v2 route configuration. All methods are safe for
 // concurrent use.
 type Engine struct {
-	mtu         int
-	ttl         time.Duration
-	ttlSeconds  uint32
-	upstream    string
-	defaultDest destination
-	domainRules []domainRule
-	ipRules     []ipRule
-	plan        string
+	mtu          int
+	ttl          time.Duration
+	ttlSeconds   uint32
+	upstream     string
+	defaultDest  destination
+	domainRules  []domainRule
+	ipRules      []ipRule
+	genericRules []genericRule
+	plan         string
+
+	domainExact  map[string][]orderedRule
+	domainSuffix map[string][]orderedRule
+	domainOther  []domainRule
+	ipV4         map[netip.Prefix][]orderedRule
+	ipV6         map[netip.Prefix][]orderedRule
 
 	fake     *fakePool
 	resolver *directResolver
+	diag     *diagnostics
 
 	dialMu sync.RWMutex
 	dialer DialFunc
@@ -111,8 +140,11 @@ type pendingRule struct {
 	domain  string
 	suffix  string
 	cidr    string
+	port    string
+	network string
 	outName string
-	kind    int // 1 domain, 2 suffix, 3 cidr
+	hasPort bool
+	hasNet  bool
 }
 
 // New parses and validates a strict v2 JSON configuration.
@@ -420,7 +452,7 @@ func parseConfig(input string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkFields(obj, "version", "mtu", "dns", "outbounds", "rules", "default"); err != nil {
+	if err := checkFields(obj, "version", "mtu", "dns", "outbounds", "rules", "default", "ruleText", "ruleSets", "groups"); err != nil {
 		return nil, err
 	}
 
@@ -522,122 +554,261 @@ func parseConfig(input string) (*Engine, error) {
 		outbounds[cfg.Name] = cfg
 	}
 
-	defaultVal, err := requiredField(obj, "default")
-	if err != nil {
-		return nil, err
-	}
-	defaultName, err := expectString(defaultVal, "default")
-	if err != nil {
-		return nil, err
-	}
-	if defaultName == "" || strings.EqualFold(defaultName, "direct") || strings.EqualFold(defaultName, "reject") {
-		return nil, errors.New("route: default must name a proxy outbound")
-	}
-	defaultCfg, ok := outbounds[defaultName]
-	if !ok {
-		return nil, errors.New("route: default names unknown outbound")
-	}
+	_, hasRuleText := obj["ruleText"]
+	_, hasRules := obj["rules"]
+	_, hasDefault := obj["default"]
+	_, hasRuleSets := obj["ruleSets"]
+	_, hasGroups := obj["groups"]
 
-	rulesVal, err := requiredField(obj, "rules")
-	if err != nil {
-		return nil, err
-	}
-	rulesArr, err := expectArray(rulesVal, "rules")
-	if err != nil {
-		return nil, err
-	}
-	if len(rulesArr) > MaxRules {
-		return nil, errors.New("route: too many rules")
-	}
-	pending := make([]pendingRule, 0, len(rulesArr))
-	for i, rv := range rulesArr {
-		ro, err := expectObject(rv, fmt.Sprintf("rules[%d]", i))
+	var (
+		defaultDest destination
+		sink        ruleSink
+		textMode    bool
+	)
+	if hasRuleText {
+		if hasRules || hasDefault {
+			return nil, errors.New("route: ruleText cannot be combined with rules or default")
+		}
+		rawText, err := expectString(obj["ruleText"], "ruleText")
 		if err != nil {
 			return nil, err
 		}
-		if err := checkFields(ro, "domain", "suffix", "cidr", "outbound"); err != nil {
-			return nil, err
-		}
-		condCount := 0
-		var dVal, sVal, cVal string
-		if v, exists := ro["domain"]; exists {
-			condCount++
-			s, err := expectString(v, fmt.Sprintf("rules[%d].domain", i))
+		ruleSets := make(map[string]string)
+		if hasRuleSets {
+			ruleSets, err = parseRuleSetsValue(obj["ruleSets"])
 			if err != nil {
 				return nil, err
 			}
-			if s == "" {
-				return nil, fmt.Errorf("route: rules[%d] has empty condition", i)
-			}
-			dVal = s
 		}
-		if v, exists := ro["suffix"]; exists {
-			condCount++
-			s, err := expectString(v, fmt.Sprintf("rules[%d].suffix", i))
+		groups := make(map[string]string)
+		if hasGroups {
+			rawGroups, err := parseGroupsValue(obj["groups"])
 			if err != nil {
 				return nil, err
 			}
-			if s == "" {
-				return nil, fmt.Errorf("route: rules[%d] has empty condition", i)
-			}
-			sVal = s
-		}
-		if v, exists := ro["cidr"]; exists {
-			condCount++
-			s, err := expectString(v, fmt.Sprintf("rules[%d].cidr", i))
+			groups, err = validateGroups(rawGroups, outbounds)
 			if err != nil {
 				return nil, err
 			}
-			if s == "" {
-				return nil, fmt.Errorf("route: rules[%d] has empty condition", i)
-			}
-			cVal = s
 		}
-		if condCount != 1 {
-			return nil, fmt.Errorf("route: rules[%d] must have exactly one condition", i)
-		}
-		outVal, err := requiredField(ro, "outbound")
+		compiled, err := compileRuleText(rawText, outbounds, groups, ruleSets)
 		if err != nil {
 			return nil, err
 		}
-		outName, err := expectString(outVal, fmt.Sprintf("rules[%d].outbound", i))
+		textMode = true
+		defaultDest = compiled.defaultDest
+		sink = compiled.ruleSink
+	} else {
+		if hasRuleSets || hasGroups {
+			return nil, errors.New("route: ruleSets and groups require ruleText")
+		}
+		defaultVal, err := requiredField(obj, "default")
 		if err != nil {
 			return nil, err
 		}
-		if outName == "" {
-			return nil, fmt.Errorf("route: rules[%d] has empty outbound", i)
+		defaultName, err := expectString(defaultVal, "default")
+		if err != nil {
+			return nil, err
 		}
-		if strings.EqualFold(outName, "direct") {
-			outName = "direct"
+		if defaultName == "" || strings.EqualFold(defaultName, "direct") || strings.EqualFold(defaultName, "reject") {
+			return nil, errors.New("route: default must name a proxy outbound")
 		}
-		if strings.EqualFold(outName, "reject") {
-			outName = "reject"
+		defaultCfg, ok := outbounds[defaultName]
+		if !ok {
+			return nil, errors.New("route: default names unknown outbound")
 		}
-		pr := pendingRule{outName: outName}
-		switch {
-		case dVal != "":
-			pr.kind = 1
-			pr.domain = dVal
-		case sVal != "":
-			pr.kind = 2
-			pr.suffix = sVal
-		default:
-			pr.kind = 3
-			pr.cidr = cVal
+		defaultDest = destination{kind: actionProxy, proxy: defaultCfg}
+
+		rulesVal, err := requiredField(obj, "rules")
+		if err != nil {
+			return nil, err
 		}
-		pending = append(pending, pr)
+		rulesArr, err := expectArray(rulesVal, "rules")
+		if err != nil {
+			return nil, err
+		}
+		if len(rulesArr) > MaxRules {
+			return nil, errors.New("route: too many rules")
+		}
+		pending := make([]pendingRule, 0, len(rulesArr))
+		for i, rv := range rulesArr {
+			ro, err := expectObject(rv, fmt.Sprintf("rules[%d]", i))
+			if err != nil {
+				return nil, err
+			}
+			if err := checkFields(ro, "domain", "suffix", "cidr", "port", "network", "outbound"); err != nil {
+				return nil, err
+			}
+			var pr pendingRule
+			condCount := 0
+			selectorCount := 0
+			readCond := func(field string, dst *string, counter *int) error {
+				v, exists := ro[field]
+				if !exists {
+					return nil
+				}
+				s, err := expectString(v, fmt.Sprintf("rules[%d].%s", i, field))
+				if err != nil {
+					return err
+				}
+				if s == "" {
+					return fmt.Errorf("route: rules[%d] has empty condition", i)
+				}
+				*dst = s
+				*counter++
+				condCount++
+				return nil
+			}
+			if err := readCond("domain", &pr.domain, &selectorCount); err != nil {
+				return nil, err
+			}
+			if err := readCond("suffix", &pr.suffix, &selectorCount); err != nil {
+				return nil, err
+			}
+			if err := readCond("cidr", &pr.cidr, &selectorCount); err != nil {
+				return nil, err
+			}
+			if pr.domain != "" && pr.suffix != "" {
+				return nil, fmt.Errorf("route: rules[%d] must not combine domain and suffix", i)
+			}
+			if v, exists := ro["port"]; exists {
+				s, err := expectString(v, fmt.Sprintf("rules[%d].port", i))
+				if err != nil {
+					return nil, err
+				}
+				if s == "" {
+					return nil, fmt.Errorf("route: rules[%d] has empty condition", i)
+				}
+				pr.port = s
+				pr.hasPort = true
+				condCount++
+			}
+			if v, exists := ro["network"]; exists {
+				s, err := expectString(v, fmt.Sprintf("rules[%d].network", i))
+				if err != nil {
+					return nil, err
+				}
+				if s == "" {
+					return nil, fmt.Errorf("route: rules[%d] has empty condition", i)
+				}
+				pr.network = s
+				pr.hasNet = true
+				condCount++
+			}
+			if condCount == 0 {
+				return nil, fmt.Errorf("route: rules[%d] must have at least one condition", i)
+			}
+			outVal, err := requiredField(ro, "outbound")
+			if err != nil {
+				return nil, err
+			}
+			outName, err := expectString(outVal, fmt.Sprintf("rules[%d].outbound", i))
+			if err != nil {
+				return nil, err
+			}
+			if outName == "" {
+				return nil, fmt.Errorf("route: rules[%d] has empty outbound", i)
+			}
+			if strings.EqualFold(outName, "direct") {
+				outName = "direct"
+			}
+			if strings.EqualFold(outName, "reject") {
+				outName = "reject"
+			}
+			pr.outName = outName
+			pending = append(pending, pr)
+		}
+
+		ipCount := 0
+		for i, pr := range pending {
+			var dest destination
+			switch pr.outName {
+			case "direct":
+				dest = destination{kind: actionDirect}
+			case "reject":
+				dest = destination{kind: actionReject}
+			default:
+				cfg, ok := outbounds[pr.outName]
+				if !ok {
+					return nil, fmt.Errorf("route: rules[%d] names unknown outbound", i)
+				}
+				dest = destination{kind: actionProxy, proxy: cfg}
+			}
+			var limit matchLimit
+			if pr.hasPort {
+				ports, err := parsePortList(pr.port)
+				if err != nil {
+					return nil, fmt.Errorf("route: rules[%d] has invalid port condition", i)
+				}
+				limit.ports = ports
+			}
+			if pr.hasNet {
+				mask, err := parseNetworkMask(pr.network)
+				if err != nil {
+					return nil, fmt.Errorf("route: rules[%d] has invalid network condition", i)
+				}
+				limit.network = mask
+			}
+			lr := logicalRule{order: i, dest: dest, limit: limit}
+			if pr.domain != "" {
+				name, err := normalizeDomain(pr.domain)
+				if err != nil {
+					return nil, fmt.Errorf("route: rules[%d] has invalid domain", i)
+				}
+				lr.domains = append(lr.domains, domainMatcher{value: name})
+			}
+			if pr.suffix != "" {
+				name, err := normalizeDomain(pr.suffix)
+				if err != nil {
+					return nil, fmt.Errorf("route: rules[%d] has invalid suffix", i)
+				}
+				lr.domains = append(lr.domains, domainMatcher{suffix: true, value: name})
+			}
+			if pr.cidr != "" {
+				prefix, err := parseCanonicalPrefix(pr.cidr)
+				if err != nil {
+					return nil, fmt.Errorf("route: rules[%d] has invalid cidr", i)
+				}
+				lr.cidrs = append(lr.cidrs, prefix)
+				ipCount++
+			}
+			sink.appendLogical(lr)
+		}
+		if 3+ipCount > MaxNativePlanLines {
+			return nil, errors.New("route: too many IP rules for native plan")
+		}
 	}
 
 	now := time.Now
 	e := &Engine{
-		mtu:         mtu,
-		ttl:         time.Duration(ttl) * time.Second,
-		ttlSeconds:  uint32(ttl),
-		upstream:    upstream,
-		defaultDest: destination{kind: actionProxy, proxy: defaultCfg},
-		dialer:      outbound.Dial,
-		active:      make(map[net.Conn]struct{}),
+		mtu:          mtu,
+		ttl:          time.Duration(ttl) * time.Second,
+		ttlSeconds:   uint32(ttl),
+		upstream:     upstream,
+		defaultDest:  defaultDest,
+		domainRules:  sink.domainRules,
+		ipRules:      sink.ipRules,
+		genericRules: sink.genericRules,
+		dialer:       outbound.Dial,
+		active:       make(map[net.Conn]struct{}),
+		diag:         &diagnostics{},
 	}
+	minGenericOrder := -1
+	for _, r := range e.genericRules {
+		if minGenericOrder < 0 || r.order < minGenericOrder {
+			minGenericOrder = r.order
+		}
+	}
+	if textMode {
+		planRules := e.ipRules
+		if len(planRules) > MaxNativePlanLines-3 {
+			planRules = planRules[:MaxNativePlanLines-3]
+		}
+		e.plan = buildNativePlan(mtu, planRules, minGenericOrder)
+	} else {
+		e.plan = buildNativePlan(mtu, e.ipRules, minGenericOrder)
+	}
+	e.buildIndexes()
 
 	fake, err := newFakePool(e.ttl, now)
 	if err != nil {
@@ -645,48 +816,7 @@ func parseConfig(input string) (*Engine, error) {
 	}
 	e.fake = fake
 	e.resolver = newDirectResolver(upstream, e.ttl, now)
-
-	ipCount := 0
-	for i, pr := range pending {
-		var dest destination
-		switch pr.outName {
-		case "direct":
-			dest = destination{kind: actionDirect}
-		case "reject":
-			dest = destination{kind: actionReject}
-		default:
-			cfg, ok := outbounds[pr.outName]
-			if !ok {
-				return nil, fmt.Errorf("route: rules[%d] names unknown outbound", i)
-			}
-			dest = destination{kind: actionProxy, proxy: cfg}
-		}
-		switch pr.kind {
-		case 1:
-			name, err := normalizeDomain(pr.domain)
-			if err != nil {
-				return nil, fmt.Errorf("route: rules[%d] has invalid domain", i)
-			}
-			e.domainRules = append(e.domainRules, domainRule{suffix: false, value: name, dest: dest})
-		case 2:
-			name, err := normalizeDomain(pr.suffix)
-			if err != nil {
-				return nil, fmt.Errorf("route: rules[%d] has invalid suffix", i)
-			}
-			e.domainRules = append(e.domainRules, domainRule{suffix: true, value: name, dest: dest})
-		case 3:
-			p, err := parseCanonicalPrefix(pr.cidr)
-			if err != nil {
-				return nil, fmt.Errorf("route: rules[%d] has invalid cidr", i)
-			}
-			e.ipRules = append(e.ipRules, ipRule{prefix: p, dest: dest})
-			ipCount++
-		}
-	}
-	if 3+ipCount > MaxNativePlanLines {
-		return nil, errors.New("route: too many IP rules for native plan")
-	}
-	e.plan = buildNativePlan(mtu, e.ipRules)
+	e.resolver.engine = e
 	e.baseCtx, e.baseCancel = context.WithCancel(context.Background())
 	return e, nil
 }
@@ -797,16 +927,20 @@ func normalizeDomain(s string) (string, error) {
 	return s, nil
 }
 
-func buildNativePlan(mtu int, rules []ipRule) string {
+func buildNativePlan(mtu int, rules []ipRule, minGenericOrder int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "direct-v1 %d reject\n", mtu)
 	fmt.Fprintf(&b, "any %s reject\n", fakeV4CIDR)
 	fmt.Fprintf(&b, "any %s reject\n", fakeV6CIDR)
 	for _, r := range rules {
 		action := "reject"
-		if r.dest.kind == actionDirect {
+		hiddenBefore := minGenericOrder >= 0 && minGenericOrder < r.order
+		if r.dest.kind == actionDirect && !r.never && r.limit.unconditional() && !hiddenBefore {
 			action = "direct"
 		}
+		// Conditional IP rules and generic port/network rules are handed back
+		// to Go: "reject" in a v2 native plan means full-engine evaluation,
+		// never an implicit direct.
 		fmt.Fprintf(&b, "any %s %s\n", r.prefix.String(), action)
 	}
 	return b.String()

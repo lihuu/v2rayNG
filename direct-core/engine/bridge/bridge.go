@@ -71,6 +71,11 @@ type Bridge struct {
 	active  *session
 	factory Factory
 	opts    Options
+
+	diagEnabled atomic.Bool
+	serveTotal  atomic.Uint64
+	serveErrors atomic.Uint64
+	servePanics atomic.Uint64
 }
 
 // New creates a bridge with a route engine factory.
@@ -341,7 +346,9 @@ func (s *session) serve(conn net.Conn, network, target string) {
 	defer s.wg.Done()
 	defer func() {
 		// An engine panic must not abort the shared library process.
-		_ = recover()
+		if recover() != nil && s.bridge.diagEnabled.Load() {
+			s.bridge.servePanics.Add(1)
+		}
 		s.mu.Lock()
 		delete(s.active, conn)
 		s.mu.Unlock()
@@ -389,7 +396,14 @@ func (s *session) serve(conn net.Conn, network, target string) {
 
 	// For TCP, conn is the raw *net.UnixConn so CloseWrite/CloseRead remain
 	// available to the route engine for TCP half-close handling.
-	_ = s.engine.Serve(serveCtx, network, target, serveConn)
+	if s.bridge.diagEnabled.Load() {
+		s.bridge.serveTotal.Add(1)
+	}
+	if err := s.engine.Serve(serveCtx, network, target, serveConn); err != nil {
+		if s.bridge.diagEnabled.Load() {
+			s.bridge.serveErrors.Add(1)
+		}
+	}
 }
 
 type activityConn struct {

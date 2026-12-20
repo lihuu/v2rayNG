@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="direct_core_test_app_name" translatable="false">内核测试版</string>
+    <string name="direct_core_test_title">内核测试入口</string>
+    <string name="direct_core_test_summary">仅 com.v2ray.ang.directtest 独立测试包可用。这里只做显式测试模式选择，不会自动开启 VPN，也不会修改协议、加密、DNS 或默认网络设置。</string>
+    <string name="direct_core_test_description">仅 com.v2ray.ang.directtest 可用。请先确认当前选中的节点，再显式选择下方任一测试模式；返回主界面手动开启 VPN 后才会生效。</string>
+    <string name="direct_core_test_selected_profile">当前所选节点：%1$s</string>
+    <string name="direct_core_test_no_profile">未选择节点</string>
+    <string name="direct_core_test_compat_title">兼容旧路由模式（保留旧分流）</string>
+    <string name="direct_core_test_compat_description">保留原兼容模式：会读取当前旧路由列表并尝试映射，不支持的条件会被明确拒绝，不会回退旧内核或直连。启用后不会自动开启 VPN，需返回主界面手动连接。</string>
+    <string name="direct_core_test_state_armed">兼容旧路由模式：已启用（仅手动开启 VPN 后生效）</string>
+    <string name="direct_core_test_state_disarmed">兼容旧路由模式：未启用</string>
+    <string name="direct_core_test_arm">启用兼容旧路由模式</string>
+    <string name="direct_core_test_disarm">关闭兼容旧路由模式</string>
+    <string name="direct_core_test_confirm_title">确认启用兼容旧路由模式</string>
+    <string name="direct_core_test_confirm_message">启用后不会自动开启 VPN。请返回主界面手动连接；旧路由会按原兼容规则映射，不支持的条件会被明确拒绝，不会切换到旧内核或直连。</string>
+    <string name="direct_core_test_blank_title">独立空白规则模式（新内核原生配置）</string>
+    <string name="direct_core_test_blank_description">仅使用当前所选节点作为唯一出口，采用新内核原生配置，规则为空（FINAL 指向所选节点）。不读取或导入旧路由列表、旧策略组或订阅规则，不沿用旧分流。启用后不会自动开启 VPN，需返回主界面手动连接。</string>
+    <string name="direct_core_test_blank_state_enabled">独立空白规则模式：已显式确认启用（仅手动开启 VPN 后生效）</string>
+    <string name="direct_core_test_blank_state_disabled">独立空白规则模式：未启用</string>
+    <string name="direct_core_test_blank_enable">启用独立空白规则模式</string>
+    <string name="direct_core_test_blank_disable">关闭独立空白规则模式</string>
+    <string name="direct_core_test_blank_confirm_title">确认启用独立空白规则模式</string>
+    <string name="direct_core_test_blank_confirm_message">此模式默认使用当前所选节点作为出口，规则为空，所有流量按该节点出口处理；不沿用旧分流，也不读取或导入旧路由列表、旧策略组或订阅规则。该确认与旧兼容模式的启用状态无关，也不会复用其状态自动开启。启用后仍需返回主界面手动开启 VPN。确认继续？</string>
+    <string name="direct_core_test_blank_precedence">若旧兼容模式也已启用，独立空白规则模式优先。两个模式的开关彼此独立。</string>
+    <string name="direct_core_test_unavailable">仅独立测试包可打开此入口</string>
+    <string name="direct_core_test_diag_title">隐私聚合诊断日志（仅测试包）</string>
+    <string name="direct_core_test_diag_description">仅在独立测试包可开启，默认关闭。启用后只输出聚合计数与分类（如 TUN 入出、代理 TCP 成功/错误分类、UDP443 拒绝、DNS 处理），不记录目的地址、域名、节点、凭证或内容。日志标签为 DirectCoreDiag，需返回主界面手动开启 VPN 后生效。</string>
+    <string name="direct_core_test_diag_state_enabled">聚合诊断日志：已启用（仅测试包，日志标签 DirectCoreDiag）</string>
+    <string name="direct_core_test_diag_state_disabled">聚合诊断日志：未启用（默认关闭）</string>
+    <string name="direct_core_test_diag_enable">启用聚合诊断日志</string>
+    <string name="direct_core_test_diag_disable">关闭聚合诊断日志</string>
+</resources>

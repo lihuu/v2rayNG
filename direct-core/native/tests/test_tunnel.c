@@ -905,6 +905,20 @@ test_lifecycle (void)
     CHECK (direct_core_start (cfg, strlen (cfg), sv[0], err, sizeof (err)) == 0);
     CHECK (direct_core_is_running ());
     direct_core_get_stats (stats);
+    {
+        char diag[4096];
+
+        CHECK (direct_core_get_diagnostics (diag, sizeof (diag)) == 0);
+        CHECK (diag[0] == '\0');
+        direct_core_set_diagnostics_enabled (1);
+        CHECK (direct_core_get_diagnostics (diag, sizeof (diag)) == 0);
+        CHECK (strstr (diag, "tun_in_packets=") != NULL);
+        CHECK (strstr (diag, "tcp_relay_open=") != NULL);
+        CHECK (strstr (diag, "udp_relay_eof=") != NULL);
+        direct_core_set_diagnostics_enabled (0);
+        CHECK (direct_core_get_diagnostics (diag, sizeof (diag)) == 0);
+        CHECK (diag[0] == '\0');
+    }
     CHECK (direct_core_start (cfg, strlen (cfg), sv[0], err, sizeof (err)) < 0);
     err[0] = '\0';
     CHECK (direct_core_stop () == 0);

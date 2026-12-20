@@ -23,6 +23,8 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
     mv "$dest/$abi/libdcengine.h" "$dest/../$abi-dcengine.h"
     "$tools/llvm-nm" -D --defined-only "$so" | grep -E ' T DCEStart$'
     "$tools/llvm-nm" -D --defined-only "$so" | grep -E ' T DCEStop$'
+    "$tools/llvm-nm" -D --defined-only "$so" | grep -E ' T DCEGetDiagnostics$'
+    "$tools/llvm-nm" -D --defined-only "$so" | grep -E ' T DCESetDiagnosticsEnabled$'
     "$tools/llvm-readelf" -l "$so" | awk '$1=="LOAD"{n++; if ($NF!="0x4000" && $NF!="0x10000") exit 1} END{if (!n) exit 1}'
     file "$so"
 done

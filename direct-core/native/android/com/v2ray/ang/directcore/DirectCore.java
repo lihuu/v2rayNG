@@ -30,6 +30,10 @@ public final class DirectCore {
 
     private static native long[] nativeGetStats();
 
+    private static native void nativeSetDiagnosticsEnabled(boolean enabled);
+
+    private static native String nativeGetDiagnostics();
+
     private static native String nativeValidateConfig(String config);
 
     private static native String nativeLastError();
@@ -74,6 +78,21 @@ public final class DirectCore {
      */
     public static long[] getStats() {
         return nativeGetStats();
+    }
+
+    /**
+     * Toggles privacy-safe aggregate diagnostics. Disabled by default; only the
+     * standalone debug package should enable it explicitly. No destination,
+     * domain, node, credential, or payload data is included.
+     */
+    public static void setDiagnosticsEnabled(boolean enabled) {
+        nativeSetDiagnosticsEnabled(enabled);
+    }
+
+    /** Returns an empty string while diagnostics are disabled. */
+    public static String getDiagnostics() {
+        String value = nativeGetDiagnostics();
+        return value != null ? value : "";
     }
 
     /** Returns null when valid, otherwise a strict parser error message. */

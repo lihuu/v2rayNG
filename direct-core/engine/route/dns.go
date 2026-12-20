@@ -37,6 +37,7 @@ type directResolver struct {
 	now      func() time.Time
 	mu       sync.Mutex
 	cache    map[resolverKey]directCacheEntry
+	engine   *Engine
 }
 
 func newDirectResolver(upstream string, maxTTL time.Duration, now func() time.Time) *directResolver {
@@ -62,14 +63,23 @@ func (r *directResolver) lookup(ctx context.Context, name string, qtype dnsmessa
 		if now.Before(en.expires) {
 			addrs := append([]netip.Addr(nil), en.addrs...)
 			r.mu.Unlock()
+			if diagnosticsEnabled.Load() {
+				r.engine.diag.dnsUpstreamCacheHit.Add(1)
+			}
 			return addrs, nil
 		}
 		delete(r.cache, key)
 	}
 	r.mu.Unlock()
 
+	if diagnosticsEnabled.Load() && r.engine != nil {
+		r.engine.diag.dnsUpstreamQueries.Add(1)
+	}
 	addrs, ttl, err := r.query(ctx, name, qtype)
 	if err != nil {
+		if diagnosticsEnabled.Load() && r.engine != nil {
+			r.engine.diag.dnsUpstreamErrors.Add(1)
+		}
 		return nil, err
 	}
 	if len(addrs) == 0 {
@@ -325,23 +335,38 @@ func dnsErrorResponse(id uint16, rcode dnsmessage.RCode) ([]byte, error) {
 // forwarding it to upstream.
 func (e *Engine) handleDNSQuery(raw []byte) ([]byte, error) {
 	if len(raw) < 12 || len(raw) > 65535 {
+		if diagnosticsEnabled.Load() {
+			e.diag.dnsFormatErr.Add(1)
+		}
 		return nil, errors.New("route: invalid DNS message length")
 	}
 	id := binary.BigEndian.Uint16(raw[0:2])
 	var msg dnsmessage.Message
 	if err := msg.Unpack(raw); err != nil {
+		if diagnosticsEnabled.Load() {
+			e.diag.dnsFormatErr.Add(1)
+		}
 		return dnsErrorResponse(id, dnsmessage.RCodeFormatError)
 	}
 	if msg.Response || msg.OpCode != 0 || len(msg.Questions) != 1 {
+		if diagnosticsEnabled.Load() {
+			e.diag.dnsFormatErr.Add(1)
+		}
 		return dnsErrorResponse(msg.ID, dnsmessage.RCodeFormatError)
 	}
 	q := msg.Questions[0]
 	name, err := normalizeDomain(q.Name.String())
 	if err != nil {
+		if diagnosticsEnabled.Load() {
+			e.diag.dnsFormatErr.Add(1)
+		}
 		return dnsErrorResponse(msg.ID, dnsmessage.RCodeFormatError)
 	}
 	dest := e.matchDomain(name)
 	if dest.kind == actionReject {
+		if diagnosticsEnabled.Load() {
+			e.diag.dnsRefused.Add(1)
+		}
 		resp := dnsmessage.Message{
 			Header: dnsmessage.Header{
 				ID:                 msg.ID,
@@ -356,6 +381,9 @@ func (e *Engine) handleDNSQuery(raw []byte) ([]byte, error) {
 		return resp.Pack()
 	}
 	if q.Class != dnsmessage.ClassINET {
+		if diagnosticsEnabled.Load() {
+			e.diag.dnsRefused.Add(1)
+		}
 		resp := dnsmessage.Message{
 			Header: dnsmessage.Header{
 				ID:                 msg.ID,
@@ -385,8 +413,14 @@ func (e *Engine) handleDNSQuery(raw []byte) ([]byte, error) {
 	case dnsmessage.TypeA, dnsmessage.TypeAAAA:
 		slot, ok := e.fake.allocate(name)
 		if !ok {
+			if diagnosticsEnabled.Load() {
+				e.diag.dnsServfail.Add(1)
+			}
 			resp.RCode = dnsmessage.RCodeServerFailure
 			return resp.Pack()
+		}
+		if diagnosticsEnabled.Load() {
+			e.diag.dnsFakeAnswer.Add(1)
 		}
 		if q.Type == dnsmessage.TypeA {
 			addr := fakeV4Addr(slot)
@@ -417,6 +451,9 @@ func (e *Engine) handleDNSQuery(raw []byte) ([]byte, error) {
 		// HTTPS/SVCB and every other type must not leak a proxy domain,
 		// real address, or anything derived from upstream. Return an empty
 		// authoritative answer.
+		if diagnosticsEnabled.Load() {
+			e.diag.dnsEmpty.Add(1)
+		}
 	}
 	return resp.Pack()
 }

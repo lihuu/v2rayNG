@@ -126,6 +126,26 @@ native_get_stats (JNIEnv *env, jclass clazz)
     return out;
 }
 
+static void
+native_set_diagnostics_enabled (JNIEnv *env, jclass clazz, jboolean enabled)
+{
+    (void)env;
+    (void)clazz;
+    direct_core_set_diagnostics_enabled (enabled ? 1 : 0);
+}
+
+static jstring
+native_get_diagnostics (JNIEnv *env, jclass clazz)
+{
+    char buf[4096];
+
+    (void)clazz;
+    buf[0] = '\0';
+    if (direct_core_get_diagnostics (buf, sizeof (buf)) != 0)
+        buf[0] = '\0';
+    return (*env)->NewStringUTF (env, buf);
+}
+
 static jstring
 native_validate_config (JNIEnv *env, jclass clazz, jstring jconfig)
 {
@@ -190,6 +210,10 @@ static JNINativeMethod g_methods[] = {
     { "nativeStop", "()Z", (void *)native_stop },
     { "nativeIsRunning", "()Z", (void *)native_is_running },
     { "nativeGetStats", "()[J", (void *)native_get_stats },
+    { "nativeSetDiagnosticsEnabled", "(Z)V",
+      (void *)native_set_diagnostics_enabled },
+    { "nativeGetDiagnostics", "()Ljava/lang/String;",
+      (void *)native_get_diagnostics },
     { "nativeValidateConfig", "(Ljava/lang/String;)Ljava/lang/String;",
       (void *)native_validate_config },
     { "nativeLastError", "()Ljava/lang/String;", (void *)native_last_error },

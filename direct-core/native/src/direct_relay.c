@@ -4,18 +4,24 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 typedef int (*EngineStart) (int, const char *, char *, int);
 typedef void (*EngineStop) (void);
+typedef void (*EngineSetDiagnostics) (int);
+typedef int (*EngineGetDiagnostics) (char *, int);
 
 /* Written under g_op_lock before worker creation and after pthread_join only.
  * A Go shared runtime must not be unloaded between tunnel sessions. */
 static int control = -1;
 static EngineStart engine_start;
 static EngineStop engine_stop;
+static EngineSetDiagnostics engine_set_diagnostics;
+static EngineGetDiagnostics engine_get_diagnostics;
+static atomic_int diagnostics_enabled;
 
 static int
 load_engine (void)
@@ -32,6 +38,13 @@ load_engine (void)
         return -1;
     engine_start = (EngineStart)dlsym (library, "DCEStart");
     engine_stop = (EngineStop)dlsym (library, "DCEStop");
+    engine_set_diagnostics =
+        (EngineSetDiagnostics)dlsym (library, "DCESetDiagnosticsEnabled");
+    engine_get_diagnostics =
+        (EngineGetDiagnostics)dlsym (library, "DCEGetDiagnostics");
+    if (engine_set_diagnostics)
+        engine_set_diagnostics (
+            atomic_load_explicit (&diagnostics_enabled, memory_order_acquire));
     return engine_start && engine_stop ? 0 : -1;
 }
 
@@ -83,6 +96,24 @@ int
 direct_relay_active (void)
 {
     return control >= 0;
+}
+
+void
+direct_relay_diagnostics_set (int enabled)
+{
+    atomic_store_explicit (&diagnostics_enabled, enabled ? 1 : 0,
+                           memory_order_release);
+    if (engine_set_diagnostics)
+        engine_set_diagnostics (enabled ? 1 : 0);
+}
+
+int
+direct_relay_diagnostics_get (char *buf, int capacity)
+{
+    if (!atomic_load_explicit (&diagnostics_enabled, memory_order_acquire) ||
+        !engine_get_diagnostics || !buf || capacity <= 0)
+        return -1;
+    return engine_get_diagnostics (buf, capacity);
 }
 
 int

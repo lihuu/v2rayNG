@@ -4,7 +4,6 @@ package outbound
 
 import (
 	"context"
-	"errors"
 	"net"
 	"strconv"
 	"time"
@@ -20,26 +19,20 @@ import (
 // request setup.
 const HandshakeTimeout = 10 * time.Second
 
-var (
-	errOutboundConfig = errors.New("outbound: invalid configuration")
-	errOutboundTarget = errors.New("outbound: invalid target")
-	errVisionUDP443   = errors.New("outbound: xtls-rprx-vision does not support UDP target port 443")
-)
-
 // Dial opens a VLESS + REALITY connection to a single target. network must be
 // "tcp" or "udp". For UDP every Write and Read carries exactly one datagram.
 // Domain names in target are sent to the proxy unchanged and are never resolved
 // locally.
 func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, error) {
 	if err := cfg.Validate(); err != nil {
-		return nil, err
+		return nil, wrapStage("config", err)
 	}
 	if err := validateNetwork(network); err != nil {
-		return nil, err
+		return nil, wrapStage("target", err)
 	}
 	host, port, err := parseTarget(target)
 	if err != nil {
-		return nil, err
+		return nil, wrapStage("target", err)
 	}
 	if network == networkUDP && cfg.Flow == "xtls-rprx-vision" && port == 443 {
 		return nil, errVisionUDP443
@@ -61,7 +54,7 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 	serverAddr := net.JoinHostPort(cfg.Server, strconv.Itoa(cfg.Port))
 	rawConn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", serverAddr)
 	if err != nil {
-		return nil, err
+		return nil, wrapStage("network", err)
 	}
 	closed := false
 	defer func() {
@@ -93,17 +86,17 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 		},
 	})
 	if err != nil {
-		return nil, errOutboundConfig
+		return nil, wrapStage("config", errOutboundConfig)
 	}
 
 	tlsConn, err := tls.ClientHandshake(dialCtx, rawConn, tlsConfig)
 	if err != nil {
-		return nil, err
+		return nil, wrapStage("tls", err)
 	}
 
 	client, err := vless.NewClient(cfg.UUID, cfg.Flow, logger.NOP())
 	if err != nil {
-		return nil, errOutboundConfig
+		return nil, wrapStage("config", errOutboundConfig)
 	}
 
 	var conn net.Conn
@@ -114,7 +107,7 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 			if conn != nil {
 				_ = conn.Close()
 			}
-			return nil, err
+			return nil, wrapStage("vless", err)
 		}
 		_ = conn.SetDeadline(time.Time{})
 		closed = true
@@ -125,7 +118,7 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 			if conn != nil {
 				_ = conn.Close()
 			}
-			return nil, err
+			return nil, wrapStage("vless", err)
 		}
 		_ = conn.SetDeadline(time.Time{})
 		closed = true

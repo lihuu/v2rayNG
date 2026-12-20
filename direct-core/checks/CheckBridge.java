@@ -11,9 +11,19 @@ public final class CheckBridge {
                 || DirectCore.startFromFile("unused", 9876)
                 || DirectCore.getLastError().isEmpty()
                 || DirectCore.getStats().length != 16
-                || DirectCore.isRunning()
-                || !DirectCore.stop()) {
+                || !DirectCore.getDiagnostics().isEmpty()
+                || DirectCore.isRunning()) {
             throw new AssertionError("JNI config or unregistered descriptor check failed");
+        }
+        DirectCore.setDiagnosticsEnabled(true);
+        if (!DirectCore.getDiagnostics().contains("tun_in_packets=")
+                || !DirectCore.getDiagnostics().contains("tcp_relay_open=")) {
+            throw new AssertionError("native diagnostics missing");
+        }
+        DirectCore.setDiagnosticsEnabled(false);
+        if (!DirectCore.getDiagnostics().isEmpty()
+                || !DirectCore.stop()) {
+            throw new AssertionError("diagnostics disable or stop failed");
         }
         if (DirectCorePolicy.choose("test.self", new String[0]) != DirectCorePolicy.Mode.DISALLOW_SELF
                 || DirectCorePolicy.choose("test.self", new String[]{"test.peer"}) != DirectCorePolicy.Mode.ALLOWLIST) {

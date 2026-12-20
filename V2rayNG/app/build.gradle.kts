@@ -7,6 +7,12 @@ plugins {
     id("com.jaredsburrows.license")
 }
 
+val directCoreTestBuild = when (providers.gradleProperty("DIRECT_CORE_TEST_BUILD").orNull) {
+    null, "false" -> false
+    "true" -> true
+    else -> error("DIRECT_CORE_TEST_BUILD must be true or false")
+}
+
 android {
     namespace = "com.v2ray.ang"
     compileSdk {
@@ -73,6 +79,13 @@ android {
         getByName("main") {
             jniLibs.directories.add("libs")
         }
+        if (directCoreTestBuild) {
+            val testSourceSet = maybeCreate("playstoreDebug")
+            testSourceSet.java.srcDir("src/directCoreTest/java")
+            testSourceSet.kotlin.srcDir("src/directCoreTest/java")
+            testSourceSet.res.srcDir("src/directCoreTest/res")
+            testSourceSet.manifest.srcFile("src/directCoreTest/AndroidManifest.xml")
+        }
     }
 
     compileOptions {
@@ -133,15 +146,28 @@ kotlin {
 androidComponents {
     onVariants { variant ->
         val isFdroid = variant.productFlavors.any { it.first == "distribution" && it.second == "fdroid" }
+        val isDirectCoreTest = directCoreTestBuild && variant.name == "playstoreDebug"
         val distribution = if (isFdroid) "F-Droid" else "Play Store"
-        checkNotNull(variant.buildConfigFields) { "BuildConfig must be enabled for ${variant.name}" }.put(
+        val buildConfigFields = checkNotNull(variant.buildConfigFields) { "BuildConfig must be enabled for ${variant.name}" }
+        buildConfigFields.put(
             "DISTRIBUTION",
             BuildConfigField("String", "\"$distribution\"", null)
+        )
+        buildConfigFields.put(
+            "DIRECT_CORE_TEST_BUILD",
+            BuildConfigField("boolean", isDirectCoreTest.toString(), null)
         )
         if (variant.name == "fdroidDebug") {
             variant.applicationId.set("com.v2ray.ang.fdroid.policytest")
         }
-        val distributionSuffix = if (isFdroid) "-fdroid" else ""
+        if (isDirectCoreTest) {
+            variant.applicationId.set("com.v2ray.ang.directtest")
+        }
+        val distributionSuffix = when {
+            isDirectCoreTest -> "-directtest"
+            isFdroid -> "-fdroid"
+            else -> ""
+        }
         val abiVersionCodes = mapOf(
             "armeabi-v7a" to 2, "arm64-v8a" to 1, "x86" to 4, "x86_64" to 3, "universal" to 0
         )

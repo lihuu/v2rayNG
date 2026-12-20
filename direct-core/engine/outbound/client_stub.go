@@ -16,13 +16,13 @@ const HandshakeTimeout = 10 * time.Second
 // engine is compiled with -tags with_utls.
 func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, error) {
 	if err := cfg.Validate(); err != nil {
-		return nil, err
+		return nil, wrapStage("config", err)
 	}
 	if err := validateNetwork(network); err != nil {
-		return nil, err
+		return nil, wrapStage("target", err)
 	}
 	if _, _, err := parseTarget(target); err != nil {
-		return nil, err
+		return nil, wrapStage("target", err)
 	}
 	return nil, ErrUnsupportedBuild
 }

@@ -53,6 +53,7 @@ struct DirectUdpTarget
     uint8_t addr[16];
     uint16_t port; /* host order */
     uint32_t last_activity_ms;
+    int relay;
 };
 
 typedef struct
@@ -158,10 +159,18 @@ direct_udp_target_create (HevSocks5SessionUDP *self, DirectUdpState *st,
         slen = sizeof (*sin6);
     }
 
-    fd = relay ? direct_relay_open (1, family, addr, port)
-               : hev_task_io_socket_socket (domain, SOCK_DGRAM, 0);
-    if (fd < 0)
-        return NULL;
+    if (relay) {
+        fd = direct_relay_open (1, family, addr, port);
+        if (fd < 0) {
+            direct_runtime_inc (DIRECT_COUNTER_UDP_RELAY_OPEN_FAIL, 1);
+            return NULL;
+        }
+        direct_runtime_inc (DIRECT_COUNTER_UDP_RELAY_OPEN, 1);
+    } else {
+        fd = hev_task_io_socket_socket (domain, SOCK_DGRAM, 0);
+        if (fd < 0)
+            return NULL;
+    }
     if (hev_task_add_fd (task, fd, POLLIN | POLLOUT) < 0) {
         hev_task_io_close (fd);
         return NULL;
@@ -189,6 +198,7 @@ direct_udp_target_create (HevSocks5SessionUDP *self, DirectUdpState *st,
     memcpy (t->addr, addr, sizeof (t->addr));
     t->port = port;
     t->last_activity_ms = hev_time_ms ();
+    t->relay = relay;
     t->next = st->targets;
     st->targets = t;
     st->target_count++;
@@ -340,6 +350,8 @@ direct_udp_drain_targets (HevSocks5SessionUDP *self, DirectUdpState *st)
             if (n < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK)
                     break;
+                if (target->relay)
+                    direct_runtime_inc (DIRECT_COUNTER_UDP_RELAY_EOF, 1);
                 remove = 1;
                 break;
             }
@@ -579,11 +591,20 @@ direct_hev_tcp_run (HevSocks5Session *base)
         slen = sizeof (*sin6);
     }
 
-    fd = relay ? direct_relay_open (0, self->direct_family, self->direct_addr, self->direct_port)
-               : hev_task_io_socket_socket (domain, SOCK_STREAM, 0);
-    if (fd < 0) {
-        direct_runtime_inc (DIRECT_COUNTER_TCP_CONNECT_FAIL, 1);
-        return 1;
+    if (relay) {
+        fd = direct_relay_open (0, self->direct_family, self->direct_addr,
+                                self->direct_port);
+        if (fd < 0) {
+            direct_runtime_inc (DIRECT_COUNTER_TCP_RELAY_OPEN_FAIL, 1);
+            return 1;
+        }
+        direct_runtime_inc (DIRECT_COUNTER_TCP_RELAY_OPEN, 1);
+    } else {
+        fd = hev_task_io_socket_socket (domain, SOCK_STREAM, 0);
+        if (fd < 0) {
+            direct_runtime_inc (DIRECT_COUNTER_TCP_CONNECT_FAIL, 1);
+            return 1;
+        }
     }
     if (hev_task_add_fd (task, fd, POLLIN | POLLOUT) < 0 &&
         hev_task_mod_fd (task, fd, POLLIN | POLLOUT) < 0) {

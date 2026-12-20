@@ -13,7 +13,7 @@ static pthread_mutex_t g_cfg_lock = PTHREAD_MUTEX_INITIALIZER;
 static DirectConfig g_cfg;
 static atomic_int g_cfg_valid;
 
-static atomic_uint_fast64_t g_counters[11];
+static atomic_uint_fast64_t g_counters[DIRECT_COUNTER_COUNT];
 static atomic_int_fast64_t g_udp_targets_active;
 
 #define GUARD_MAX 32
@@ -79,7 +79,7 @@ direct_runtime_config (void)
 void
 direct_runtime_counters_reset (void)
 {
-    for (int i = 0; i < 11; i++)
+    for (int i = 0; i < DIRECT_COUNTER_COUNT; i++)
         atomic_store_explicit (&g_counters[i], 0, memory_order_relaxed);
     atomic_store_explicit (&g_udp_targets_active, 0, memory_order_relaxed);
 }
@@ -105,6 +105,16 @@ direct_runtime_counters_get (DirectCounters *out)
         atomic_load_explicit (&g_counters[9], memory_order_relaxed);
     out->udp_bytes_down =
         atomic_load_explicit (&g_counters[10], memory_order_relaxed);
+    out->tcp_relay_open =
+        atomic_load_explicit (&g_counters[11], memory_order_relaxed);
+    out->tcp_relay_open_fail =
+        atomic_load_explicit (&g_counters[12], memory_order_relaxed);
+    out->udp_relay_open =
+        atomic_load_explicit (&g_counters[13], memory_order_relaxed);
+    out->udp_relay_open_fail =
+        atomic_load_explicit (&g_counters[14], memory_order_relaxed);
+    out->udp_relay_eof =
+        atomic_load_explicit (&g_counters[15], memory_order_relaxed);
     out->udp_targets_active =
         atomic_load_explicit (&g_udp_targets_active, memory_order_relaxed);
 }
@@ -112,7 +122,7 @@ direct_runtime_counters_get (DirectCounters *out)
 void
 direct_runtime_inc (int which, uint64_t amount)
 {
-    if (which < 0 || which >= 11)
+    if (which < 0 || which >= DIRECT_COUNTER_COUNT)
         return;
     atomic_fetch_add_explicit (&g_counters[which], amount, memory_order_relaxed);
 }
