@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Build a separate Go shared library. No gobind/libgojni JNI name collision.
+set -euo pipefail
+cd "$(dirname "$0")"
+: "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME}"
+dest=$1
+[[ $dest == /* ]]
+tools=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
+export CGO_ENABLED=1 GOOS=android GOWORK=off
+for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+    case "$abi" in
+        armeabi-v7a) export GOARCH=arm GOARM=7; triple=armv7a-linux-androideabi ;;
+        arm64-v8a) export GOARCH=arm64; triple=aarch64-linux-android ;;
+        x86) export GOARCH=386; triple=i686-linux-android ;;
+        x86_64) export GOARCH=amd64; triple=x86_64-linux-android ;;
+    esac
+    export CC="$tools/${triple}24-clang"
+    so="$dest/$abi/libdcengine.so"
+    mkdir -p "$dest/$abi"
+    go build -mod=readonly -tags with_utls -buildmode=c-shared -trimpath \
+        -ldflags '-s -w -extldflags=-Wl,-z,max-page-size=16384,-soname,libdcengine.so' \
+        -o "$so" ./cmd/dcengine
+    mv "$dest/$abi/libdcengine.h" "$dest/../$abi-dcengine.h"
+    "$tools/llvm-nm" -D --defined-only "$so" | grep -E ' T DCEStart$'
+    "$tools/llvm-nm" -D --defined-only "$so" | grep -E ' T DCEStop$'
+    "$tools/llvm-readelf" -l "$so" | awk '$1=="LOAD"{n++; if ($NF!="0x4000" && $NF!="0x10000") exit 1} END{if (!n) exit 1}'
+    file "$so"
+done

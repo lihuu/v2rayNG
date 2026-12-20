@@ -20,6 +20,8 @@ public final class DirectCore {
 
     private static native boolean nativeStart(String config, int tunFd);
 
+    private static native boolean nativeStartEngine(String json, int tunFd);
+
     private static native boolean nativeStartFile(String path, int tunFd);
 
     private static native boolean nativeStop();
@@ -41,6 +43,11 @@ public final class DirectCore {
     /** Starts the tunnel using a UTF-8 direct-v1 config string. */
     public static boolean start(String config, int tunFd) {
         return nativeStart(config, tunFd);
+    }
+
+    /** Starts the optional VLESS engine with strict v2 JSON. No Direct fallback. */
+    public static boolean startEngine(String json, int tunFd) {
+        return nativeStartEngine(json, tunFd);
     }
 
     /** Starts the tunnel using a direct-v1 config file. */

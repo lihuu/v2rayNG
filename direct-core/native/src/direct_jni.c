@@ -44,6 +44,25 @@ native_start (JNIEnv *env, jclass clazz, jstring jconfig, jint tun_fd)
 }
 
 static jboolean
+native_start_engine (JNIEnv *env, jclass clazz, jstring config, jint fd)
+{
+    char err[256] = { 0 };
+    (void)clazz;
+    if (!config || (*env)->GetStringLength (env, config) > 1048576) {
+        direct_core_set_error ("invalid v2 config size");
+        return JNI_FALSE;
+    }
+    const char *json = (*env)->GetStringUTFChars (env, config, NULL);
+    if (!json)
+        return JNI_FALSE;
+    int res = direct_core_start_engine (json, fd, err, sizeof (err));
+    (*env)->ReleaseStringUTFChars (env, config, json);
+    if (res != 0)
+        direct_core_set_error (err);
+    return res == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+static jboolean
 native_start_file (JNIEnv *env, jclass clazz, jstring jpath, jint tun_fd)
 {
     const char *path;
@@ -166,6 +185,7 @@ native_is_excluded (JNIEnv *env, jclass clazz, jint fd)
 
 static JNINativeMethod g_methods[] = {
     { "nativeStart", "(Ljava/lang/String;I)Z", (void *)native_start },
+    { "nativeStartEngine", "(Ljava/lang/String;I)Z", (void *)native_start_engine },
     { "nativeStartFile", "(Ljava/lang/String;I)Z", (void *)native_start_file },
     { "nativeStop", "()Z", (void *)native_stop },
     { "nativeIsRunning", "()Z", (void *)native_is_running },

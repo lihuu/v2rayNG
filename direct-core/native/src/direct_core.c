@@ -3,6 +3,8 @@
 #include "direct_hev.h"
 #include "direct_runtime.h"
 
+#include "direct_relay.h"
+#include <stdlib.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -203,7 +205,12 @@ direct_core_start (const char *config, size_t len, int tun_fd, char *err,
     if (direct_config_parse (config, len, &cfg, err, err_len) < 0)
         return -1;
     pthread_mutex_lock (&g_op_lock);
-    res = start_with_cfg (&cfg, tun_fd, err, err_len);
+    if (direct_relay_active ()) {
+        snprintf (err, err_len, "stop v2 engine before starting Direct");
+        res = -1;
+    } else {
+        res = start_with_cfg (&cfg, tun_fd, err, err_len);
+    }
     pthread_mutex_unlock (&g_op_lock);
     return res;
 }
@@ -220,8 +227,51 @@ direct_core_start_file (const char *path, int tun_fd, char *err,
     if (direct_config_load_file (path, &cfg, err, err_len) < 0)
         return -1;
     pthread_mutex_lock (&g_op_lock);
-    res = start_with_cfg (&cfg, tun_fd, err, err_len);
+    if (direct_relay_active ()) {
+        snprintf (err, err_len, "stop v2 engine before starting Direct");
+        res = -1;
+    } else {
+        res = start_with_cfg (&cfg, tun_fd, err, err_len);
+    }
     pthread_mutex_unlock (&g_op_lock);
+    return res;
+}
+
+int
+direct_core_start_engine (const char *json, int tun_fd, char *err, size_t err_len)
+{
+    int res = -1;
+    DirectConfig cfg;
+    char *plan;
+
+    if (!json || tun_fd < 0 || !direct_guard_is_excluded (tun_fd)) {
+        snprintf (err, err_len, "missing config or unregistered TUN");
+        return -1;
+    }
+    plan = calloc (DIRECT_CONFIG_MAX_BYTES, 1);
+    if (!plan) {
+        snprintf (err, err_len, "cannot allocate routing plan");
+        return -1;
+    }
+    pthread_mutex_lock (&g_op_lock);
+    if (g_worker.thread_joinable || direct_relay_active ()) {
+        snprintf (err, err_len, "stop the current tunnel first");
+        goto out;
+    }
+    int status = direct_relay_begin (json, plan, DIRECT_CONFIG_MAX_BYTES);
+    if (status) {
+        snprintf (err, err_len, "%s", status == -2 ? "invalid v2 configuration or engine startup failed"
+                                                   : "v2 engine unavailable");
+        goto out;
+    }
+    if (direct_config_parse (plan, strnlen (plan, DIRECT_CONFIG_MAX_BYTES),
+                             &cfg, err, err_len) == 0)
+        res = start_with_cfg (&cfg, tun_fd, err, err_len);
+    if (res != 0)
+        direct_relay_end ();
+out:
+    pthread_mutex_unlock (&g_op_lock);
+    free (plan);
     return res;
 }
 
@@ -253,6 +303,7 @@ direct_core_stop (void)
     g_worker.ready = 0;
     atomic_store_explicit (&g_running, 0, memory_order_release);
     pthread_mutex_unlock (&g_lock);
+    direct_relay_end ();
     direct_runtime_clear ();
     pthread_mutex_unlock (&g_op_lock);
     return 0;

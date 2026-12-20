@@ -1,0 +1,484 @@
+package route
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"strconv"
+	"sync"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+const directDialTimeout = 10 * time.Second
+
+// udpIdleTimeout is the inactivity limit for relayed UDP flows.
+var udpIdleTimeout = 60 * time.Second
+
+var (
+	errRejected = errors.New("route: rejected")
+	errClosed   = errors.New("route: engine closed")
+)
+
+type connSet struct {
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func (s *connSet) add(c net.Conn) {
+	s.mu.Lock()
+	s.conns = append(s.conns, c)
+	s.mu.Unlock()
+}
+
+func (s *connSet) closeAll() {
+	s.mu.Lock()
+	conns := append([]net.Conn(nil), s.conns...)
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+// Serve handles one local connection and blocks until it finishes, is
+// cancelled, or the engine is closed. local is an AF_UNIX stream for TCP or a
+// connected datagram socket for UDP. Serve always closes local before return.
+func (e *Engine) Serve(ctx context.Context, network, target string, local net.Conn) error {
+	if local == nil {
+		return errors.New("route: nil local connection")
+	}
+	defer local.Close()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if network != "tcp" && network != "udp" {
+		return errors.New("route: unsupported network")
+	}
+	if e.isClosed() {
+		return errClosed
+	}
+
+	host, portStr, err := net.SplitHostPort(target)
+	if err != nil || host == "" {
+		return errors.New("route: invalid target")
+	}
+	port, ok := parsePort(portStr)
+	if !ok {
+		return errors.New("route: invalid target port")
+	}
+	portStr = strconv.Itoa(port)
+
+	serveCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopBase := context.AfterFunc(e.baseCtx, cancel)
+	defer stopBase()
+
+	sess := &connSet{}
+	sess.add(local)
+	if !e.addConn(local) {
+		return errClosed
+	}
+	defer e.removeConn(local)
+	defer sess.closeAll()
+
+	watchDone := make(chan struct{})
+	go func() {
+		select {
+		case <-serveCtx.Done():
+			sess.closeAll()
+		case <-watchDone:
+		}
+	}()
+	defer close(watchDone)
+
+	if port == 53 {
+		if network == "tcp" {
+			return e.serveDNSTCP(serveCtx, local)
+		}
+		return e.serveDNSUDP(serveCtx, local)
+	}
+
+	var (
+		dest         destination
+		dialHost     string
+		isDomain     bool
+		preferV4     = true
+		directAddr   netip.Addr
+		haveDirectIP bool
+	)
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if addr.Zone() != "" {
+			return errors.New("route: invalid target address")
+		}
+		if addr.Is4In6() {
+			addr = addr.Unmap()
+		}
+		if slot, fakeSpace := fakeSlotFromAddr(addr); fakeSpace {
+			domain, ok := e.fake.lookupSlot(slot)
+			if !ok {
+				return errRejected
+			}
+			// FakeIP reverse always routes by domain, never by IP rules.
+			dest = e.matchDomain(domain)
+			dialHost = domain
+			isDomain = true
+			preferV4 = addr.Is4()
+		} else {
+			dest = e.matchIP(addr)
+			dialHost = addr.String()
+			directAddr = addr
+			haveDirectIP = true
+		}
+	} else {
+		name, err := normalizeDomain(host)
+		if err != nil {
+			return errors.New("route: invalid target host")
+		}
+		dest = e.matchDomain(name)
+		dialHost = name
+		isDomain = true
+	}
+
+	var remote net.Conn
+	switch dest.kind {
+	case actionReject:
+		return errRejected
+	case actionProxy:
+		if serveCtx.Err() != nil {
+			return serveCtx.Err()
+		}
+		dialer := e.currentDialer()
+		targetAddr := net.JoinHostPort(dialHost, portStr)
+		remote, err = dialer(serveCtx, dest.proxy, network, targetAddr)
+		if err != nil {
+			if serveCtx.Err() != nil {
+				return serveCtx.Err()
+			}
+			return err
+		}
+	case actionDirect:
+		if serveCtx.Err() != nil {
+			return serveCtx.Err()
+		}
+		if isDomain {
+			remote, err = e.dialDirectDomain(serveCtx, network, dialHost, portStr, preferV4)
+		} else if haveDirectIP {
+			remote, err = dialDirectAddr(serveCtx, network, directAddr, portStr)
+		} else {
+			return errors.New("route: missing direct address")
+		}
+		if err != nil {
+			if serveCtx.Err() != nil {
+				return serveCtx.Err()
+			}
+			return err
+		}
+	default:
+		return errors.New("route: invalid route action")
+	}
+	if remote == nil {
+		return errors.New("route: dial returned nil connection")
+	}
+	if !e.addConn(remote) {
+		_ = remote.Close()
+		return errClosed
+	}
+	defer e.removeConn(remote)
+	sess.add(remote)
+
+	if e.isClosed() {
+		return errClosed
+	}
+	if network == "tcp" {
+		return relayTCP(serveCtx, local, remote, sess)
+	}
+	return relayUDP(serveCtx, local, remote, sess)
+}
+
+func parsePort(s string) (int, bool) {
+	if s == "" || len(s) > 5 {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	if n < 1 || n > 65535 {
+		return 0, false
+	}
+	return n, true
+}
+
+func (e *Engine) dialDirectDomain(ctx context.Context, network, domain, port string, preferV4 bool) (net.Conn, error) {
+	types := [2]dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA}
+	if !preferV4 {
+		types[0], types[1] = types[1], types[0]
+	}
+	var lastErr error
+	for _, qt := range types {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		addrs, err := e.resolver.lookup(ctx, domain, qt)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		for _, addr := range addrs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			conn, err := dialDirectAddr(ctx, network, addr, port)
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("route: direct resolution failed")
+	}
+	return nil, lastErr
+}
+
+func dialDirectAddr(ctx context.Context, network string, addr netip.Addr, port string) (net.Conn, error) {
+	if addr.Is4In6() {
+		addr = addr.Unmap()
+	}
+	d := net.Dialer{Timeout: directDialTimeout}
+	return d.DialContext(ctx, network, net.JoinHostPort(addr.String(), port))
+}
+
+func (e *Engine) serveDNSTCP(ctx context.Context, local net.Conn) error {
+	var lenBuf [2]byte
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := io.ReadFull(local, lenBuf[:]); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		length := int(binary.BigEndian.Uint16(lenBuf[:]))
+		if length < 12 {
+			return errors.New("route: invalid DNS TCP message length")
+		}
+		msg := make([]byte, length)
+		if _, err := io.ReadFull(local, msg); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("route: truncated DNS TCP message")
+		}
+		resp, err := e.handleDNSQuery(msg)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		if len(resp) > 65535 {
+			return errors.New("route: DNS response too large")
+		}
+		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(resp)))
+		frame := make([]byte, 2+len(resp))
+		copy(frame[:2], lenBuf[:])
+		copy(frame[2:], resp)
+		if err := writeAll(local, frame); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+	}
+}
+
+func (e *Engine) serveDNSUDP(ctx context.Context, local net.Conn) error {
+	buf := make([]byte, 65535)
+	idle := udpIdleTimeout
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_ = local.SetReadDeadline(time.Now().Add(idle))
+		n, err := local.Read(buf)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				return nil
+			}
+			if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		resp, err := e.handleDNSQuery(buf[:n])
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		if _, err := local.Write(resp); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+	}
+}
+
+func writeAll(c net.Conn, b []byte) error {
+	for len(b) > 0 {
+		n, err := c.Write(b)
+		if err != nil {
+			return err
+		}
+		if n <= 0 {
+			return io.ErrShortWrite
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
+type closeWriter interface {
+	CloseWrite() error
+}
+
+func closeWrite(c net.Conn) {
+	if cw, ok := c.(closeWriter); ok {
+		_ = cw.CloseWrite()
+	}
+}
+
+func relayTCP(ctx context.Context, local, remote net.Conn, sess *connSet) error {
+	ch := make(chan error, 2)
+	copyStream := func(dst, src net.Conn) error {
+		_, err := io.Copy(dst, src)
+		if err == nil {
+			closeWrite(dst)
+			return nil
+		}
+		return err
+	}
+	go func() { ch <- copyStream(remote, local) }()
+	go func() { ch <- copyStream(local, remote) }()
+
+	var firstErr error
+	for i := 0; i < 2; i++ {
+		err := <-ch
+		if err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
+			if firstErr == nil {
+				firstErr = err
+			}
+			sess.closeAll()
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	return nil
+}
+
+func relayUDP(ctx context.Context, local, remote net.Conn, sess *connSet) error {
+	idle := udpIdleTimeout
+	activity := make(chan struct{}, 1)
+	stopTimer := make(chan struct{})
+	timerDone := make(chan struct{})
+	timedOut := make(chan struct{})
+
+	go func() {
+		defer close(timerDone)
+		timer := time.NewTimer(idle)
+		defer timer.Stop()
+		for {
+			select {
+			case <-activity:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(idle)
+			case <-timer.C:
+				close(timedOut)
+				sess.closeAll()
+				return
+			case <-stopTimer:
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(stopTimer)
+		<-timerDone
+	}()
+
+	notify := func() {
+		select {
+		case activity <- struct{}{}:
+		default:
+		}
+	}
+	copyUDP := func(dst, src net.Conn) error {
+		buf := make([]byte, 65535)
+		for {
+			n, err := src.Read(buf)
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return nil
+				}
+				return err
+			}
+			notify()
+			if _, err := dst.Write(buf[:n]); err != nil {
+				return err
+			}
+			notify()
+		}
+	}
+	errCh := make(chan error, 2)
+	go func() { errCh <- copyUDP(remote, local) }()
+	go func() { errCh <- copyUDP(local, remote) }()
+
+	err1 := <-errCh
+	sess.closeAll()
+	err2 := <-errCh
+
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	select {
+	case <-timedOut:
+		return nil
+	default:
+	}
+	if err1 != nil && !errors.Is(err1, net.ErrClosed) {
+		return err1
+	}
+	if err2 != nil && !errors.Is(err2, net.ErrClosed) {
+		return err2
+	}
+	return nil
+}

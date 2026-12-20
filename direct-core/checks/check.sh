@@ -15,7 +15,7 @@ python3 checks/contract.py "$tmp/direct-policy" "$tmp/policy.so"
 cp -R "$src"/{src,third-part,Makefile,build.mk} "$tmp/"
 cd "$tmp"
 patch -p1 < "$base/native/patches/hev-direct.patch"
-cp "$base"/native/src/{direct_hev,direct_core,direct_runtime,direct_config}.{c,h} src/
+cp "$base"/native/src/{direct_hev,direct_core,direct_runtime,direct_config,direct_relay}.{c,h} src/
 make -j4 static CFLAGS=-DDIRECT_LOOPBACK_TEST REV_ID=74a76b9 > host.log || { tail -40 host.log; exit 1; }
 if [[ $(uname) == Darwin ]]; then
     # Avoid mixed GNU/BSD archive alignment on arm64.
@@ -35,4 +35,14 @@ if [[ $(uname) == Darwin ]]; then
         "$base/native/src/direct_jni.c" "${libs[@]}" -pthread -o libdirectcore.dylib
     "$jdk/bin/javac" -d . "$base/native/android/com/v2ray/ang/directcore/"{DirectCore,DirectCorePolicy}.java "$base/checks/CheckBridge.java"
     "$jdk/bin/java" -Djava.library.path=. -cp . com.v2ray.ang.directcore.CheckBridge
+fi
+if [[ ${WITH_ENGINE:-0} == 1 ]]; then
+    case $(uname) in
+        Darwin) engine=libdcengine.dylib ;;
+        Linux) engine=libdcengine.so; export LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+        *) exit 1 ;;
+    esac
+    (cd "$base/engine" && go build -mod=readonly -tags with_utls -buildmode=c-shared -o "$tmp/$engine" ./cmd/dcengine)
+    cc -Isrc "$base/checks/v2runner.c" "${libs[@]}" -pthread -ldl -o v2runner
+    cd "$base/engine"; DC_TUNNEL_RUNNER="$tmp/v2runner" go test -tags with_utls -count=1 -run '^TestTunnelToVision$' -v ./outbound
 fi

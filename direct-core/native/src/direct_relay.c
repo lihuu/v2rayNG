@@ -1,0 +1,135 @@
+/* Private descriptor handoff. Only the control thread enters Go. HEV's small
+ * coroutine stacks must never become cgo callback stacks. */
+#include "direct_relay.h"
+
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+typedef int (*EngineStart) (int, const char *, char *, int);
+typedef void (*EngineStop) (void);
+
+/* Written under g_op_lock before worker creation and after pthread_join only.
+ * A Go shared runtime must not be unloaded between tunnel sessions. */
+static int control = -1;
+static EngineStart engine_start;
+static EngineStop engine_stop;
+
+static int
+load_engine (void)
+{
+    static void *library;
+    if (!library) {
+#ifdef __APPLE__
+        library = dlopen ("@loader_path/libdcengine.dylib", RTLD_NOW | RTLD_LOCAL);
+#else
+        library = dlopen ("libdcengine.so", RTLD_NOW | RTLD_LOCAL);
+#endif
+    }
+    if (!library)
+        return -1;
+    engine_start = (EngineStart)dlsym (library, "DCEStart");
+    engine_stop = (EngineStop)dlsym (library, "DCEStop");
+    return engine_start && engine_stop ? 0 : -1;
+}
+
+static int
+make_pair (int type, int fds[2])
+{
+#ifdef SOCK_CLOEXEC
+    return socketpair (AF_UNIX, type | SOCK_CLOEXEC, 0, fds);
+#else
+    if (socketpair (AF_UNIX, type, 0, fds))
+        return -1;
+    if (fcntl (fds[0], F_SETFD, FD_CLOEXEC) ||
+        fcntl (fds[1], F_SETFD, FD_CLOEXEC)) {
+        close (fds[0]);
+        close (fds[1]);
+        return -1;
+    }
+    return 0;
+#endif
+}
+
+int
+direct_relay_begin (const char *json, char *plan, int capacity)
+{
+    int fds[2];
+
+    if (control >= 0 || load_engine () || make_pair (SOCK_DGRAM, fds))
+        return -1;
+    /* DCEStart consumes fds[1] on success and failure. */
+    if (engine_start (fds[1], json, plan, capacity)) {
+        close (fds[0]);
+        return -2;
+    }
+    control = fds[0];
+    return 0;
+}
+
+void
+direct_relay_end (void)
+{
+    if (control < 0)
+        return;
+    close (control);
+    control = -1;
+    engine_stop ();
+}
+
+int
+direct_relay_active (void)
+{
+    return control >= 0;
+}
+
+int
+direct_relay_open (int udp, int family, const void *ip, uint16_t port)
+{
+    int fds[2];
+    unsigned char header[20] = { udp ? 17 : 6, family, port >> 8, port & 255 };
+    struct iovec iov = { header, sizeof (header) };
+    union {
+        struct cmsghdr align;
+        unsigned char bytes[CMSG_SPACE (sizeof (int))];
+    } ancillary;
+    struct msghdr msg;
+    struct cmsghdr *cm;
+    int flags = MSG_DONTWAIT;
+
+    if (control < 0 || !port || (family != 4 && family != 6) ||
+        make_pair (udp ? SOCK_DGRAM : SOCK_STREAM, fds))
+        return -1;
+    if (fcntl (fds[0], F_SETFL, O_NONBLOCK) < 0)
+        goto fail;
+#ifdef SO_NOSIGPIPE
+    int yes = 1;
+    if (setsockopt (fds[0], SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof (yes)))
+        goto fail;
+#endif
+#ifdef MSG_NOSIGNAL
+    flags |= MSG_NOSIGNAL;
+#endif
+    memcpy (header + 4, ip, family == 4 ? 4 : 16);
+    memset (&msg, 0, sizeof (msg));
+    memset (&ancillary, 0, sizeof (ancillary));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = ancillary.bytes;
+    msg.msg_controllen = sizeof (ancillary.bytes);
+    cm = CMSG_FIRSTHDR (&msg);
+    cm->cmsg_level = SOL_SOCKET;
+    cm->cmsg_type = SCM_RIGHTS;
+    cm->cmsg_len = CMSG_LEN (sizeof (int));
+    memcpy (CMSG_DATA (cm), &fds[1], sizeof (int));
+    if (sendmsg (control, &msg, flags) != sizeof (header))
+        goto fail;
+    close (fds[1]);
+    return fds[0];
+fail:
+    close (fds[0]);
+    close (fds[1]);
+    return -1;
+}

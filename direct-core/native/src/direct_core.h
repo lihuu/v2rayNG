@@ -20,6 +20,7 @@ int direct_core_validate_config (const char *config, size_t len, char *err,
  */
 int direct_core_start (const char *config, size_t len, int tun_fd, char *err,
                        size_t err_len);
+int direct_core_start_engine (const char *json, int tun_fd, char *err, size_t err_len);
 int direct_core_start_file (const char *path, int tun_fd, char *err,
                             size_t err_len);
 int direct_core_stop (void);

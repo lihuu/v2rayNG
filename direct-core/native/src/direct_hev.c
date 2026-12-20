@@ -1,5 +1,6 @@
 #include "direct_hev.h"
 #include "direct_runtime.h"
+#include "direct_relay.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -127,7 +128,7 @@ direct_udp_target_find (DirectUdpState *st, uint8_t family, const uint8_t *addr,
 
 static DirectUdpTarget *
 direct_udp_target_create (HevSocks5SessionUDP *self, DirectUdpState *st,
-                          uint8_t family, const uint8_t *addr, uint16_t port)
+                          uint8_t family, const uint8_t *addr, uint16_t port, int relay)
 {
     DirectUdpTarget *t;
     HevTask *task = hev_task_self ();
@@ -157,14 +158,15 @@ direct_udp_target_create (HevSocks5SessionUDP *self, DirectUdpState *st,
         slen = sizeof (*sin6);
     }
 
-    fd = hev_task_io_socket_socket (domain, SOCK_DGRAM, 0);
+    fd = relay ? direct_relay_open (1, family, addr, port)
+               : hev_task_io_socket_socket (domain, SOCK_DGRAM, 0);
     if (fd < 0)
         return NULL;
     if (hev_task_add_fd (task, fd, POLLIN | POLLOUT) < 0) {
         hev_task_io_close (fd);
         return NULL;
     }
-    if (hev_task_io_socket_connect (fd, (struct sockaddr *)&ss, slen,
+    if (!relay && hev_task_io_socket_connect (fd, (struct sockaddr *)&ss, slen,
                                     direct_udp_connect_yielder, self) < 0) {
         hev_task_del_fd (task, fd);
         hev_task_io_close (fd);
@@ -283,7 +285,8 @@ direct_udp_flush_frames (HevSocks5SessionUDP *self, DirectUdpState *st)
         }
 
         action = direct_runtime_match (1, family, addr);
-        if (action != DIRECT_ACTION_DIRECT) {
+        int relay = direct_relay_active () && (port == 53 || action != DIRECT_ACTION_DIRECT);
+        if (!relay && action != DIRECT_ACTION_DIRECT) {
             direct_runtime_inc (DIRECT_COUNTER_UDP_REJECT, 1);
             direct_udp_frame_drop (self, frame);
             did = 1;
@@ -292,7 +295,7 @@ direct_udp_flush_frames (HevSocks5SessionUDP *self, DirectUdpState *st)
 
         target = direct_udp_target_find (st, family, addr, port);
         if (!target)
-            target = direct_udp_target_create (self, st, family, addr, port);
+            target = direct_udp_target_create (self, st, family, addr, port, relay);
         if (!target) {
             direct_runtime_inc (DIRECT_COUNTER_UDP_DROP, 1);
             direct_udp_frame_drop (self, frame);
@@ -304,7 +307,8 @@ direct_udp_flush_frames (HevSocks5SessionUDP *self, DirectUdpState *st)
             now = hev_time_ms ();
             target->last_activity_ms = now;
             st->last_activity_ms = now;
-            direct_runtime_inc (DIRECT_COUNTER_UDP_DIRECT, 1);
+            if (!relay)
+                direct_runtime_inc (DIRECT_COUNTER_UDP_DIRECT, 1);
             direct_runtime_inc (DIRECT_COUNTER_UDP_BYTES_UP,
                                 frame->data ? frame->data->tot_len : 0);
         } else {
@@ -545,7 +549,9 @@ direct_hev_tcp_run (HevSocks5Session *base)
     HevTask *task = hev_task_self ();
     int fd, domain, res;
 
-    if (self->direct_action != DIRECT_ACTION_DIRECT) {
+    int relay = direct_relay_active () && (self->direct_port == 53 ||
+                                            self->direct_action != DIRECT_ACTION_DIRECT);
+    if (!relay && self->direct_action != DIRECT_ACTION_DIRECT) {
         direct_runtime_inc (DIRECT_COUNTER_TCP_REJECT, 1);
         return 1;
     }
@@ -573,7 +579,8 @@ direct_hev_tcp_run (HevSocks5Session *base)
         slen = sizeof (*sin6);
     }
 
-    fd = hev_task_io_socket_socket (domain, SOCK_STREAM, 0);
+    fd = relay ? direct_relay_open (0, self->direct_family, self->direct_addr, self->direct_port)
+               : hev_task_io_socket_socket (domain, SOCK_STREAM, 0);
     if (fd < 0) {
         direct_runtime_inc (DIRECT_COUNTER_TCP_CONNECT_FAIL, 1);
         return 1;
@@ -586,7 +593,7 @@ direct_hev_tcp_run (HevSocks5Session *base)
     }
 
     hev_socks5_set_timeout (s5, hev_config_get_misc_connect_timeout ());
-    res = hev_task_io_socket_connect (fd, (struct sockaddr *)&ss, slen,
+    res = relay ? 0 : hev_task_io_socket_connect (fd, (struct sockaddr *)&ss, slen,
                                       hev_socks5_task_io_yielder, s5);
     if (res == 0) {
         int soerr = 0;
@@ -610,7 +617,8 @@ direct_hev_tcp_run (HevSocks5Session *base)
         s5, self->direct_family == 4 ? HEV_SOCKS5_ADDR_FAMILY_IPV4
                                      : HEV_SOCKS5_ADDR_FAMILY_IPV6);
     s5->fd = fd;
-    direct_runtime_inc (DIRECT_COUNTER_TCP_DIRECT, 1);
+    if (!relay)
+        direct_runtime_inc (DIRECT_COUNTER_TCP_DIRECT, 1);
 
     iface = HEV_OBJECT_GET_IFACE (base, HEV_SOCKS5_SESSION_TYPE);
     iface->splicer (base);

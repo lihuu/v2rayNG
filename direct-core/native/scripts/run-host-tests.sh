@@ -50,6 +50,7 @@ mkdir -p "$TMP/obj"
 
 $CC $CFLAGS $INC -c "$NATIVE_DIR/src/direct_config.c" -o "$TMP/obj/direct_config.o"
 $CC $CFLAGS $INC -c "$NATIVE_DIR/src/direct_runtime.c" -o "$TMP/obj/direct_runtime.o"
+$CC $CFLAGS $INC -c "$NATIVE_DIR/src/direct_relay.c" -o "$TMP/obj/direct_relay.o"
 $CC $CFLAGS $INC -c "$NATIVE_DIR/src/direct_core.c" -o "$TMP/obj/direct_core.o"
 $CC $CFLAGS $INC -c "$NATIVE_DIR/src/direct_hev.c" -o "$TMP/obj/direct_hev.o"
 
@@ -60,7 +61,7 @@ $CC -o "$TMP/test_config" "$TMP/obj/direct_config.o" \
     "$TMP/obj/direct_runtime.o" "$TMP/obj/test_config.o" -lpthread
 $CC -o "$TMP/test_tunnel" "$TMP/obj/direct_config.o" \
     "$TMP/obj/direct_runtime.o" "$TMP/obj/direct_core.o" \
-    "$TMP/obj/direct_hev.o" "$TMP/obj/test_tunnel.o" \
+    "$TMP/obj/direct_hev.o" "$TMP/obj/direct_relay.o" -ldl "$TMP/obj/test_tunnel.o" \
     "$H/bin/libhev-socks5-tunnel.a" \
     "$H/third-part/yaml/bin/libyaml.a" \
     "$H/third-part/lwip/bin/liblwip.a" \

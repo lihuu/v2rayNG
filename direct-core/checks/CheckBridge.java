@@ -7,6 +7,7 @@ public final class CheckBridge {
                 || DirectCore.validateConfig("direct-v1 1500 proxy\n") == null
                 || DirectCore.validateConfig("direct-v1 1500 reject\nany ::ffff:7f00:1/128 direct\n") == null
                 || DirectCore.start(rules, 9876)
+                || DirectCore.startEngine("{}", 9876)
                 || DirectCore.startFromFile("unused", 9876)
                 || DirectCore.getLastError().isEmpty()
                 || DirectCore.getStats().length != 16
