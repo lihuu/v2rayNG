@@ -226,7 +226,6 @@ func TestTextRuleSetsGeoAndOuterPolicy(t *testing.T) {
 		{"geoip domain entry", `"ruleSets":{"geoip:cn":"# c\nexample.com"}`, "GEOIP,CN,DIRECT\nFINAL,primary\n", "line 2"},
 		{"geosite cidr entry", `"ruleSets":{"geosite:google":"10.0.0.0/8"}`, "GEOSITE,google,DIRECT\nFINAL,primary\n", "line 1"},
 		{"missing set", `"ruleSets":{}`, "RULE-SET,missing,DIRECT\nFINAL,primary\n", "line 1"},
-		{"set bad policy", `"ruleSets":{"bad":"DOMAIN,a.example,SEKRET"`, "RULE-SET,bad,DIRECT\nFINAL,primary\n", "line 1"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {

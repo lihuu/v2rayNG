@@ -104,6 +104,83 @@ class DirectCoreConfigPlannerTest {
     }
 
     @Test
+    fun independentSnapshotRequiresExplicitTestPackageEnabledModeProfileAndLiteralDns() {
+        val loaded = mutableListOf<String>()
+        val base = { available: Boolean, enabled: Boolean, guid: String?, mtu: Int, dns: String ->
+            DirectCoreConfigPlanner.createIndependentSnapshot(
+                isDirectTestAvailable = available,
+                independentEnabled = enabled,
+                selectedGuid = guid,
+                loadProfile = { id ->
+                    loaded.add(id)
+                    if (id == "guid-a") profile() else null
+                },
+                mtu = mtu,
+                dnsUpstream = dns,
+                version = 11L,
+            )
+        }
+
+        assertEquals(
+            "direct-core: independent test package required",
+            (base(false, true, "guid-a", 1500, "192.0.2.53:53") as DirectCoreSnapshotResult.Failure).message,
+        )
+        assertEquals(
+            "direct-core: independent test mode is not enabled",
+            (base(true, false, "guid-a", 1500, "192.0.2.53:53") as DirectCoreSnapshotResult.Failure).message,
+        )
+        assertEquals(
+            "direct-core: no profile selected",
+            (base(true, true, "  ", 1500, "192.0.2.53:53") as DirectCoreSnapshotResult.Failure).message,
+        )
+        assertTrue(loaded.isEmpty())
+        assertEquals(
+            "direct-core: selected profile unavailable",
+            (base(true, true, "missing", 1500, "192.0.2.53:53") as DirectCoreSnapshotResult.Failure).message,
+        )
+        assertEquals(
+            "direct-core: mtu out of range",
+            (base(true, true, "guid-a", 9001, "192.0.2.53:53") as DirectCoreSnapshotResult.Failure).message,
+        )
+        assertEquals(
+            "direct-core: literal DNS upstream is required",
+            (base(true, true, "guid-a", 1500, "") as DirectCoreSnapshotResult.Failure).message,
+        )
+        assertEquals(
+            "direct-core: literal DNS upstream is required",
+            (base(true, true, "guid-a", 1500, "https://dns.example/dns-query") as DirectCoreSnapshotResult.Failure).message,
+        )
+
+        val result = base(true, true, " guid-a ", 1500, "192.0.2.53") as DirectCoreSnapshotResult.Success
+        val snapshot = result.snapshot
+        assertEquals("guid-a", snapshot.guid)
+        assertEquals(DirectCoreGateMode.BLANK_RULES, snapshot.mode)
+        assertEquals(1500, snapshot.mtu)
+        assertEquals("192.0.2.53:53", snapshot.dnsUpstream)
+        assertEquals(11L, snapshot.version)
+        assertEquals("synthetic-node", snapshot.profile.remarks)
+    }
+
+    @Test
+    fun independentBuildUsesSnapshotOnlyAndDoesNotReadLegacyRules() {
+        val snapshot = DirectCoreSessionSnapshot(
+            guid = "guid-a",
+            profile = profile(),
+            mode = DirectCoreGateMode.BLANK_RULES,
+            mtu = 1400,
+            dnsUpstream = "192.0.2.53:53",
+            version = 3L,
+        )
+        val result = DirectCoreConfigPlanner.buildIndependent(snapshot)
+        assertTrue(result is DirectCoreProfileMapper.Result.Success)
+        val root = JsonParser.parseString((result as DirectCoreProfileMapper.Result.Success).json).asJsonObject
+        assertEquals("[Rule]\nFINAL,primary\n", root.get("ruleText").asString)
+        assertEquals(1400, root.get("mtu").asInt)
+        assertEquals("192.0.2.53:53", root.getAsJsonObject("dns").get("upstream").asString)
+        assertEquals(1, root.getAsJsonArray("outbounds").size())
+    }
+
+    @Test
     fun compatModePreservesLegacySyntheticRuleMapping() {
         var legacyRulesRead = false
         val syntheticRules = listOf(

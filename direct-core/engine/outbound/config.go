@@ -12,15 +12,17 @@ import (
 // Config is one VLESS + REALITY outbound endpoint. JSON field names are part
 // of the engine configuration contract.
 type Config struct {
-	Name        string `json:"name"`
-	Server      string `json:"server"`
-	Port        int    `json:"port"`
-	UUID        string `json:"uuid"`
-	ServerName  string `json:"serverName"`
-	PublicKey   string `json:"publicKey"`
-	ShortID     string `json:"shortId"`
-	Fingerprint string `json:"fingerprint"`
-	Flow        string `json:"flow"`
+	Name            string `json:"name"`
+	Server          string `json:"server"`
+	Port            int    `json:"port"`
+	UUID            string `json:"uuid"`
+	ServerName      string `json:"serverName"`
+	PublicKey       string `json:"publicKey"`
+	ShortID         string `json:"shortId"`
+	Fingerprint     string `json:"fingerprint"`
+	Flow            string `json:"flow"`
+	FragmentEnabled bool   `json:"-"`
+	MuxEnabled      bool   `json:"-"`
 }
 
 const defaultFingerprint = "chrome"

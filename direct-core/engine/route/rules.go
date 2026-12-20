@@ -42,7 +42,7 @@ func (e *Engine) buildIndexes() {
 		if r.never {
 			continue
 		}
-		or := orderedRule{order: r.order, dest: r.dest, limit: r.limit}
+		or := orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source}
 		switch {
 		case r.re != nil || r.keyword:
 			e.domainOther = append(e.domainOther, r)
@@ -59,7 +59,7 @@ func (e *Engine) buildIndexes() {
 		if r.never {
 			continue
 		}
-		or := orderedRule{order: r.order, dest: r.dest, limit: r.limit}
+		or := orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source}
 		if r.prefix.Addr().Is4() {
 			addPrefixRule(e.ipV4, r.prefix, or)
 		} else {
@@ -83,42 +83,83 @@ func firstListedMatch(list []orderedRule, network string, port, bestOrder int) (
 	return orderedRule{}, false
 }
 
+func firstListedAnyLimit(list []orderedRule, bestOrder int) (orderedRule, bool) {
+	for _, r := range list {
+		if r.order >= bestOrder {
+			break
+		}
+		return r, true
+	}
+	return orderedRule{}, false
+}
+
+// matchDecision is the single winner used by both live connection routing and
+// Explain. Matched is false when the FINAL/default destination won.
+type matchDecision struct {
+	dest    destination
+	source  ruleSource
+	order   int
+	matched bool
+}
+
+func (e *Engine) fallbackDecision() matchDecision {
+	return matchDecision{
+		dest:    e.defaultDest,
+		source:  e.defaultSource,
+		order:   int(^uint(0) >> 1),
+		matched: false,
+	}
+}
+
 func (e *Engine) matchDomain(name string) destination {
 	return e.matchDomainConn(name, "", 0)
 }
 
 func (e *Engine) matchDomainConn(name, network string, port int) destination {
+	return e.matchDomainDecision(name, network, port, false).dest
+}
+
+func (e *Engine) matchDomainDecision(name, network string, port int, anyLimit bool) matchDecision {
 	const noOrder = int(^uint(0) >> 1)
 	bestOrder := noOrder
-	var best destination
+	best := e.fallbackDecision()
 	found := false
-	consider := func(order int, dest destination) {
-		if order < bestOrder {
-			bestOrder = order
-			best = dest
+	consider := func(r orderedRule) {
+		if r.order < bestOrder {
+			bestOrder = r.order
+			best = matchDecision{dest: r.dest, source: r.source, order: r.order, matched: true}
 			found = true
 		}
+	}
+	limitMatches := func(l matchLimit) bool {
+		return anyLimit || l.matches(network, port)
+	}
+	first := func(list []orderedRule) (orderedRule, bool) {
+		if anyLimit {
+			return firstListedAnyLimit(list, bestOrder)
+		}
+		return firstListedMatch(list, network, port, bestOrder)
 	}
 
 	for _, r := range e.genericRules {
 		if r.order >= bestOrder {
 			break
 		}
-		if r.limit.matches(network, port) {
-			consider(r.order, r.dest)
+		if limitMatches(r.limit) {
+			consider(orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source})
 			break
 		}
 	}
 	if list, ok := e.domainExact[name]; ok {
-		if r, ok := firstListedMatch(list, network, port, bestOrder); ok {
-			consider(r.order, r.dest)
+		if r, ok := first(list); ok {
+			consider(r)
 		}
 	}
 	if len(e.domainSuffix) != 0 {
 		for s := name; s != ""; {
 			if list, ok := e.domainSuffix[s]; ok {
-				if r, ok := firstListedMatch(list, network, port, bestOrder); ok {
-					consider(r.order, r.dest)
+				if r, ok := first(list); ok {
+					consider(r)
 				}
 			}
 			i := strings.IndexByte(s, '.')
@@ -132,7 +173,7 @@ func (e *Engine) matchDomainConn(name, network string, port int) destination {
 		if r.order >= bestOrder {
 			break
 		}
-		if !r.limit.matches(network, port) {
+		if !limitMatches(r.limit) {
 			continue
 		}
 		matched := false
@@ -142,14 +183,76 @@ func (e *Engine) matchDomainConn(name, network string, port int) destination {
 			matched = strings.Contains(name, r.value)
 		}
 		if matched {
-			consider(r.order, r.dest)
+			consider(orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source})
 			break
 		}
 	}
 	if found {
 		return best
 	}
-	return e.defaultDest
+	return e.fallbackDecision()
+}
+
+// matchDomainPotential reports the earliest domain-matching rule regardless of
+// its port/network condition. It is used only by conservative DNS rejection so
+// an earlier conditional rule cannot be hidden by a later unconditional reject.
+func (e *Engine) matchDomainPotential(name string, beforeOrder int) (matchDecision, bool) {
+	const noOrder = int(^uint(0) >> 1)
+	bestOrder := beforeOrder
+	if bestOrder > noOrder {
+		bestOrder = noOrder
+	}
+	var best matchDecision
+	found := false
+	consider := func(r orderedRule) {
+		if r.order < bestOrder {
+			bestOrder = r.order
+			best = matchDecision{dest: r.dest, source: r.source, order: r.order, matched: true}
+			found = true
+		}
+	}
+	for _, r := range e.genericRules {
+		if r.order >= bestOrder {
+			break
+		}
+		consider(orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source})
+		break
+	}
+	if list, ok := e.domainExact[name]; ok {
+		if r, ok := firstListedAnyLimit(list, bestOrder); ok {
+			consider(r)
+		}
+	}
+	if len(e.domainSuffix) != 0 {
+		for s := name; s != ""; {
+			if list, ok := e.domainSuffix[s]; ok {
+				if r, ok := firstListedAnyLimit(list, bestOrder); ok {
+					consider(r)
+				}
+			}
+			i := strings.IndexByte(s, '.')
+			if i < 0 {
+				break
+			}
+			s = s[i+1:]
+		}
+	}
+	for _, r := range e.domainOther {
+		if r.order >= bestOrder {
+			break
+		}
+		matched := false
+		if r.re != nil {
+			matched = r.re.MatchString(name)
+		} else if r.keyword {
+			matched = strings.Contains(name, r.value)
+		}
+		if matched {
+			consider(orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source})
+			break
+		}
+	}
+	return best, found
 }
 
 func (e *Engine) matchIP(addr netip.Addr) destination {
@@ -157,20 +260,24 @@ func (e *Engine) matchIP(addr netip.Addr) destination {
 }
 
 func (e *Engine) matchIPConn(addr netip.Addr, network string, port int) destination {
+	return e.matchIPDecision(addr, network, port).dest
+}
+
+func (e *Engine) matchIPDecision(addr netip.Addr, network string, port int) matchDecision {
 	if addr.Is4In6() {
 		addr = addr.Unmap()
 	}
 	if !addr.IsValid() {
-		return e.defaultDest
+		return e.fallbackDecision()
 	}
 	const noOrder = int(^uint(0) >> 1)
 	bestOrder := noOrder
-	var best destination
+	best := e.fallbackDecision()
 	found := false
-	consider := func(order int, dest destination) {
-		if order < bestOrder {
-			bestOrder = order
-			best = dest
+	consider := func(r orderedRule) {
+		if r.order < bestOrder {
+			bestOrder = r.order
+			best = matchDecision{dest: r.dest, source: r.source, order: r.order, matched: true}
 			found = true
 		}
 	}
@@ -180,7 +287,7 @@ func (e *Engine) matchIPConn(addr netip.Addr, network string, port int) destinat
 			break
 		}
 		if r.limit.matches(network, port) {
-			consider(r.order, r.dest)
+			consider(orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source})
 			break
 		}
 	}
@@ -189,7 +296,7 @@ func (e *Engine) matchIPConn(addr netip.Addr, network string, port int) destinat
 			p := netip.PrefixFrom(addr, bits).Masked()
 			if list, ok := e.ipV4[p]; ok {
 				if r, ok := firstListedMatch(list, network, port, bestOrder); ok {
-					consider(r.order, r.dest)
+					consider(r)
 				}
 			}
 		}
@@ -198,7 +305,7 @@ func (e *Engine) matchIPConn(addr netip.Addr, network string, port int) destinat
 			p := netip.PrefixFrom(addr, bits).Masked()
 			if list, ok := e.ipV6[p]; ok {
 				if r, ok := firstListedMatch(list, network, port, bestOrder); ok {
-					consider(r.order, r.dest)
+					consider(r)
 				}
 			}
 		}
@@ -206,5 +313,5 @@ func (e *Engine) matchIPConn(addr netip.Addr, network string, port int) destinat
 	if found {
 		return best
 	}
-	return e.defaultDest
+	return e.fallbackDecision()
 }

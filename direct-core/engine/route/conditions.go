@@ -165,6 +165,7 @@ type logicalRule struct {
 	domains []domainMatcher
 	cidrs   []netip.Prefix
 	limit   matchLimit
+	source  ruleSource
 }
 
 type ruleSink struct {
@@ -181,9 +182,10 @@ type ruleSink struct {
 func (s *ruleSink) appendLogical(lr logicalRule) {
 	if len(lr.domains) == 0 && len(lr.cidrs) == 0 {
 		s.genericRules = append(s.genericRules, genericRule{
-			order: lr.order,
-			dest:  lr.dest,
-			limit: lr.limit,
+			order:  lr.order,
+			dest:   lr.dest,
+			limit:  lr.limit,
+			source: lr.source,
 		})
 		return
 	}
@@ -198,6 +200,7 @@ func (s *ruleSink) appendLogical(lr logicalRule) {
 			order:   lr.order,
 			limit:   lr.limit,
 			never:   both,
+			source:  lr.source,
 		})
 	}
 	for _, prefix := range lr.cidrs {
@@ -207,6 +210,7 @@ func (s *ruleSink) appendLogical(lr logicalRule) {
 			order:  lr.order,
 			limit:  lr.limit,
 			never:  both,
+			source: lr.source,
 		})
 	}
 }

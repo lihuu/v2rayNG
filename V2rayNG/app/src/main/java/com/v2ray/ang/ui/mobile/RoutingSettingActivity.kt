@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.R
+import com.v2ray.ang.core.DirectCoreTestSelection
 import com.v2ray.ang.dto.entities.ProfileEntry
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.enums.RoutingType
@@ -98,6 +99,10 @@ class RoutingSettingActivity : BaseComponentActivity() {
 
     @Composable
     override fun ScreenContent() {
+        if (DirectCoreTestSelection.isAvailable()) {
+            DirectCoreRuleEditorScreen(onBackClick = { finish() })
+            return
+        }
         RoutingSettingScreen(
             viewModel = viewModel,
             onBackClick = { finish() },
@@ -135,6 +140,7 @@ class RoutingSettingActivity : BaseComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (DirectCoreTestSelection.isAvailable()) return
         viewModel.reload()
         viewModel.reloadPolicyOverview()
     }

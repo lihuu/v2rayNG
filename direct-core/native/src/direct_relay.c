@@ -4,6 +4,7 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -13,6 +14,9 @@ typedef int (*EngineStart) (int, const char *, char *, int);
 typedef void (*EngineStop) (void);
 typedef void (*EngineSetDiagnostics) (int);
 typedef int (*EngineGetDiagnostics) (char *, int);
+typedef int (*EnginePreflight) (const char *, char *, int);
+typedef int (*EngineExplain) (const char *, const char *, const char *, int,
+                              char *, int);
 
 /* Written under g_op_lock before worker creation and after pthread_join only.
  * A Go shared runtime must not be unloaded between tunnel sessions. */
@@ -21,31 +25,50 @@ static EngineStart engine_start;
 static EngineStop engine_stop;
 static EngineSetDiagnostics engine_set_diagnostics;
 static EngineGetDiagnostics engine_get_diagnostics;
+static EnginePreflight engine_preflight;
+static EngineExplain engine_explain;
 static atomic_int diagnostics_enabled;
+static pthread_mutex_t g_load_lock = PTHREAD_MUTEX_INITIALIZER;
+static void *library_handle;
 
 static int
 load_engine (void)
 {
-    static void *library;
-    if (!library) {
+    pthread_mutex_lock (&g_load_lock);
+    if (!library_handle) {
 #ifdef __APPLE__
-        library = dlopen ("@loader_path/libdcengine.dylib", RTLD_NOW | RTLD_LOCAL);
+        library_handle =
+            dlopen ("@loader_path/libdcengine.dylib", RTLD_NOW | RTLD_LOCAL);
 #else
-        library = dlopen ("libdcengine.so", RTLD_NOW | RTLD_LOCAL);
+        library_handle =
+            dlopen ("libdcengine.so", RTLD_NOW | RTLD_LOCAL);
 #endif
     }
-    if (!library)
+    if (!library_handle) {
+        pthread_mutex_unlock (&g_load_lock);
         return -1;
-    engine_start = (EngineStart)dlsym (library, "DCEStart");
-    engine_stop = (EngineStop)dlsym (library, "DCEStop");
-    engine_set_diagnostics =
-        (EngineSetDiagnostics)dlsym (library, "DCESetDiagnosticsEnabled");
-    engine_get_diagnostics =
-        (EngineGetDiagnostics)dlsym (library, "DCEGetDiagnostics");
+    }
+    if (!engine_start)
+        engine_start = (EngineStart)dlsym (library_handle, "DCEStart");
+    if (!engine_stop)
+        engine_stop = (EngineStop)dlsym (library_handle, "DCEStop");
+    if (!engine_set_diagnostics)
+        engine_set_diagnostics = (EngineSetDiagnostics)dlsym (
+            library_handle, "DCESetDiagnosticsEnabled");
+    if (!engine_get_diagnostics)
+        engine_get_diagnostics =
+            (EngineGetDiagnostics)dlsym (library_handle, "DCEGetDiagnostics");
+    if (!engine_preflight)
+        engine_preflight =
+            (EnginePreflight)dlsym (library_handle, "DCEPreflight");
+    if (!engine_explain)
+        engine_explain = (EngineExplain)dlsym (library_handle, "DCEExplain");
     if (engine_set_diagnostics)
         engine_set_diagnostics (
             atomic_load_explicit (&diagnostics_enabled, memory_order_acquire));
-    return engine_start && engine_stop ? 0 : -1;
+    int ok = engine_start && engine_stop;
+    pthread_mutex_unlock (&g_load_lock);
+    return ok ? 0 : -1;
 }
 
 static int
@@ -114,6 +137,28 @@ direct_relay_diagnostics_get (char *buf, int capacity)
         !engine_get_diagnostics || !buf || capacity <= 0)
         return -1;
     return engine_get_diagnostics (buf, capacity);
+}
+
+int
+direct_relay_preflight (const char *json, char *out, int capacity)
+{
+    if (!json || !out || capacity <= 0 || load_engine ())
+        return -1;
+    if (!engine_preflight)
+        return -1;
+    return engine_preflight (json, out, capacity);
+}
+
+int
+direct_relay_explain (const char *json, const char *host, const char *network,
+                      int port, char *out, int capacity)
+{
+    if (!json || !host || !network || !out || capacity <= 0 ||
+        load_engine ())
+        return -1;
+    if (!engine_explain)
+        return -1;
+    return engine_explain (json, host, network, port, out, capacity);
 }
 
 int

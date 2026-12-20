@@ -74,6 +74,8 @@ FINAL,primary
 - `groups` 是可选的“策略别名 → 已配置出口”映射，支持中文别名，不支持嵌套、测速或故障转移。普通规则可用 `DIRECT`、`REJECT`。
 - `ruleSets` 是可选的“标识 → 正文”映射。上例的 `blocklist` 必须在其中提供正文。纯域名按后缀匹配；也接受纯 CIDR 或受支持的逐行规则。集合在引用处展开，由外层指定策略，不允许嵌套或 `FINAL`。例如 `GEOIP,CN,DIRECT` 查找 `geoip:cn` 的 CIDR 正文，`GEOSITE,example,primary` 查找 `geosite:example` 的域名正文；不读取 Xray 二进制库或自动下载。
 
+`GEOSITE` 的 `geosite:<小写分类 ID>` 正文来自独立 GeoSite 源转换后的规范规则行（`DOMAIN`/`DOMAIN-SUFFIX`/`DOMAIN-KEYWORD`/`DOMAIN-REGEX`）。正式来源为 Loyalsoldier/v2ray-rules-dat 二进制 `geosite.dat`（v2fly protobuf），也保留第一阶段严格文本源；属性选择 `GEOSITE,category@attr,...` 原样保留，多个 `@attr` 按 AND 语义匹配属性键。大型分类正文可通过可选 `ruleSetFiles` 以路径 + SHA-256 引用（校验摘要、UTF-8、大小后加载到同一 `ruleSets` 编译路径），配置 JSON 本身不包含大型正文；只对 `geosite:` 集合使用 300000 条上限，普通规则文本/文本集合上限不变。不读取旧 Xray dat、不自动联网、不修改旧 JSON。
+
 ## 路由与 DNS 行为
 
 - 发往 TCP/UDP 53 的连接由 Go 本地处理 DNS 报文（TCP 带 2 字节长度前缀，支持同一连接多查询）。报文与长度均校验，畸形请求返回 FORMERR/拒绝，不越界。

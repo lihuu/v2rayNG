@@ -1,0 +1,7 @@
+# Offline fixture only. Strict v2fly domain-list-community text subset.
+# Not a production download source and not a claim about a live URL.
+domain:google.com
+full:signin.gstatic.com
+domain:youtube.com
+keyword:adtracker
+regexp:^cdn[0-9]+[.]example[.]org$

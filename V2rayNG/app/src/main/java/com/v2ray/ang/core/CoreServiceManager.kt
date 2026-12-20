@@ -50,10 +50,15 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 
 object CoreServiceManager {
 
-    private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
+    // Legacy Xray controller is created only when a legacy path is actually used. The
+    // independent directtest package must never initialize the old native runtime.
+    private val coreController: CoreController by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        CoreNativeManager.newCoreController(CoreCallback())
+    }
     private val mMsgReceive = ReceiveMessageHandler()
     private var currentConfig: ProfileItem? = null
     private var processFinder: XrayProcessFinder? = null
@@ -68,6 +73,8 @@ object CoreServiceManager {
     private var currentVpnInterface: ParcelFileDescriptor? = null
 
     private val directCoreController = DirectCoreBackendController(AndroidDirectCoreRuntime)
+    private val directIndependentController = DirectCoreIndependentController(directCoreController)
+    private val directSnapshotVersion = AtomicLong(0L)
     private val directCoreExecutorLock = Any()
     private var directCoreExecutor: ExecutorService? = null
 
@@ -77,6 +84,10 @@ object CoreServiceManager {
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
             field = value
+            if (DirectCoreTestSelection.isAvailable()) {
+                // Independent test package: legacy JNI environment and process finder stay unused.
+                return
+            }
             val service = value?.get()?.getService()
             CoreNativeManager.initCoreEnv(service)
             if (service != null && processFinder == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -90,9 +101,12 @@ object CoreServiceManager {
      * @return True if the service is running, false otherwise.
      */
     fun isRunning(): Boolean {
+        if (DirectCoreTestSelection.isAvailable()) return directIndependentController.isRunning()
         if (directCoreController.isActive()) return directCoreController.isRunning()
         return coreController.isRunning
     }
+
+    internal fun nextDirectSnapshotVersion(): Long = directSnapshotVersion.incrementAndGet()
 
     internal fun isDirectCoreExperimentalOptedIn(guid: String? = MmkvManager.getSelectServer()): Boolean =
         DirectCoreExperimentalGate.isOptedIn(guid)
@@ -100,11 +114,23 @@ object CoreServiceManager {
     internal fun isDirectCoreExperimentalActive(): Boolean = directCoreController.isActive()
 
     internal fun stopDirectCoreBackend(): Boolean {
-        if (!directCoreController.isActive()) return true
+        if (!directCoreController.isActive() && !directCoreController.isNativeRunning()) return true
         return try {
             runDirectCoreBlocking("stop") {
                 emitDirectCoreDiagnostics("stop")
                 directCoreController.stop()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun stopDirectIndependentBackend(): Boolean {
+        if (!directIndependentController.isOwned()) return true
+        return try {
+            runDirectCoreBlocking("stop") {
+                emitDirectCoreDiagnostics("stop")
+                directIndependentController.stop()
             }
         } catch (_: Exception) {
             false
@@ -125,7 +151,25 @@ object CoreServiceManager {
     fun startCoreLoop(
         vpnInterface: ParcelFileDescriptor?,
         forceDirectCore: Boolean = false,
+    ): Boolean = startCoreLoopInternal(vpnInterface, forceDirectCore, null)
+
+    internal fun startCoreLoopForSession(
+        vpnInterface: ParcelFileDescriptor?,
+        directSnapshot: DirectCoreSessionSnapshot,
+    ): Boolean = startCoreLoopInternal(vpnInterface, forceDirectCore = true, directSnapshot = directSnapshot)
+
+    private fun startCoreLoopInternal(
+        vpnInterface: ParcelFileDescriptor?,
+        forceDirectCore: Boolean,
+        directSnapshot: DirectCoreSessionSnapshot?,
     ): Boolean {
+        if (DirectCoreTestSelection.isAvailable() && directSnapshot == null) {
+            LogUtil.e(
+                AppConfig.TAG,
+                "StartCore-Manager: directtest requires an explicit independent snapshot mode=VPN phase=start"
+            )
+            return false
+        }
         if (isRunning()) {
             LogUtil.w(AppConfig.TAG, "StartCore-Manager: Core already running")
             return false
@@ -138,7 +182,7 @@ object CoreServiceManager {
         }
 
         try {
-            doStartCoreLoop(service, vpnInterface, forceDirectCore)
+            doStartCoreLoop(service, vpnInterface, forceDirectCore, directSnapshot)
             return true
         } catch (e: Exception) {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
@@ -154,6 +198,7 @@ object CoreServiceManager {
         service: Service,
         vpnInterface: ParcelFileDescriptor?,
         forceDirectCore: Boolean,
+        directSnapshot: DirectCoreSessionSnapshot?,
     ) {
         val mFilter = IntentFilter(AppConfig.BROADCAST_ACTION_SERVICE)
         mFilter.addAction(Intent.ACTION_SCREEN_ON)
@@ -162,7 +207,12 @@ object CoreServiceManager {
         ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
 
         currentVpnInterface = vpnInterface
-        launchCore(service, vpnInterface, forceDirectCore = forceDirectCore)
+        launchCore(
+            service,
+            vpnInterface,
+            forceDirectCore = forceDirectCore,
+            directSnapshot = directSnapshot,
+        )
         startNetworkMonitor(service)
     }
 
@@ -172,7 +222,29 @@ object CoreServiceManager {
         vpnInterface: ParcelFileDescriptor?,
         isReload: Boolean = false,
         forceDirectCore: Boolean = false,
+        directSnapshot: DirectCoreSessionSnapshot? = null,
     ) {
+        if (DirectCoreTestSelection.isAvailable()) {
+            val snapshot = directSnapshot
+                ?: error("direct-core: independent snapshot is required")
+            launchIndependentDirectCore(
+                service = service,
+                vpnInterface = vpnInterface,
+                snapshot = snapshot,
+                isReload = isReload,
+            )
+            return
+        }
+        if (directSnapshot != null) {
+            launchIndependentDirectCore(
+                service = service,
+                vpnInterface = vpnInterface,
+                snapshot = directSnapshot,
+                isReload = isReload,
+            )
+            return
+        }
+
         val guid = MmkvManager.getSelectServer() ?: error("No server selected")
         val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
 
@@ -300,10 +372,89 @@ object CoreServiceManager {
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Direct-core backend started")
     }
 
+    @Throws(Exception::class)
+    private fun launchIndependentDirectCore(
+        service: Service,
+        vpnInterface: ParcelFileDescriptor?,
+        snapshot: DirectCoreSessionSnapshot,
+        isReload: Boolean,
+    ) {
+        val pfd = vpnInterface ?: error("direct-core: VPN interface is required")
+        if (!snapshot.profile.browserDialerMode.isNullOrBlank()) {
+            error("direct-core: browser dialer is unsupported")
+        }
+        val diagnosticsEnabled = DirectCoreTestSelection.resolveDiagnosticsEnabled(
+            DirectCoreTestSelection.isAvailable(),
+            DirectCoreTestSelection.isDiagnosticsEnabled(),
+        )
+        val result = try {
+            runDirectCoreBlocking(if (isReload) "reload" else "start") {
+                if (Thread.currentThread().isInterrupted) {
+                    throw IllegalStateException("direct-core: start cancelled")
+                }
+                val buildConfig: (DirectCoreSessionSnapshot) -> DirectCoreProfileMapper.Result = { active ->
+                    DirectCoreConfigPlanner.buildIndependent(
+                        snapshot = active,
+                        endpointResolver = AndroidDirectCoreEndpointResolver(service),
+                        isCancelled = { Thread.currentThread().isInterrupted },
+                    )
+                }
+                if (isReload) {
+                    directIndependentController.reload(pfd.fd, diagnosticsEnabled, buildConfig)
+                } else {
+                    val started = directIndependentController.start(snapshot, pfd.fd, diagnosticsEnabled, buildConfig)
+                    if (started is DirectCoreStartResult.Success &&
+                        snapshot.mode == DirectCoreGateMode.RULE_TEXT
+                    ) {
+                        val ruleSnapshot = snapshot.ruleSnapshot
+                        val recorded = ruleSnapshot != null &&
+                            DirectCoreRulesRepository().recordActivationSuccess(ruleSnapshot)
+                        if (!recorded) {
+                            directIndependentController.stop()
+                            return@runDirectCoreBlocking DirectCoreStartResult.Failure(
+                                "direct-core: failed to persist active rule version"
+                            )
+                        }
+                    }
+                    started
+                }
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException(e.message ?: "direct-core: start failed", e)
+        }
+        if (result is DirectCoreStartResult.Failure) {
+            if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) {
+                android.util.Log.e("DirectCoreTest", "native backend start failed")
+            }
+            throw IllegalStateException(result.message)
+        }
+
+        currentConfig = snapshot.profile
+        NotificationManager.showNotification(currentConfig)
+        if (!isReload) {
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+        }
+        NotificationManager.startSpeedNotification()
+        if (DirectCoreTestSelection.isAvailable()) {
+            startDirectCoreDiagnosticsLogging()
+        }
+        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Independent direct-core backend started")
+    }
+
     private fun emitDirectCoreDiagnostics(phase: String) {
         if (!DirectCoreTestSelection.isAvailable() || !DirectCoreTestSelection.isDiagnosticsEnabled()) return
-        if (!directCoreController.isActive()) return
-        val line = DirectCoreDiagnostics.formatLogLine(phase, directCoreController.diagnostics()) ?: return
+        val isActive = if (DirectCoreTestSelection.isAvailable()) {
+            directIndependentController.isActive()
+        } else {
+            directCoreController.isActive()
+        }
+        if (!isActive) return
+        val raw = if (DirectCoreTestSelection.isAvailable()) {
+            directIndependentController.diagnostics()
+        } else {
+            directCoreController.diagnostics()
+        }
+        val line = DirectCoreDiagnostics.formatLogLine(phase, raw) ?: return
         android.util.Log.i(DirectCoreDiagnostics.TAG, line)
     }
 
@@ -313,7 +464,12 @@ object CoreServiceManager {
             emitDirectCoreDiagnostics("start")
             while (isActive) {
                 delay(DIRECT_CORE_DIAGNOSTICS_INTERVAL_MS)
-                if (!directCoreController.isActive()) break
+                val running = if (DirectCoreTestSelection.isAvailable()) {
+                    directIndependentController.isActive()
+                } else {
+                    directCoreController.isActive()
+                }
+                if (!running) break
                 emitDirectCoreDiagnostics("periodic")
             }
         }
@@ -374,7 +530,8 @@ object CoreServiceManager {
      * Unregisters broadcast receivers, stops notifications, and shuts down plugins.
      * @return True if the core was stopped successfully, false otherwise.
      */
-    fun stopCoreLoop(): Boolean {
+    fun stopCoreLoop(notify: Boolean = true): Boolean {
+        if (DirectCoreTestSelection.isAvailable()) return stopIndependentCoreLoop(notify)
         connectionTestScope.coroutineContext.cancelChildren()
         val service = getService() ?: return false
 
@@ -418,6 +575,46 @@ object CoreServiceManager {
         return true
     }
 
+    private fun stopIndependentCoreLoop(notify: Boolean): Boolean {
+        connectionTestScope.coroutineContext.cancelChildren()
+        val service = getService() ?: return false
+        networkMonitor?.unregister()
+        networkMonitor = null
+        val wasRuleSnapshot = directIndependentController.activeSnapshot()?.mode == DirectCoreGateMode.RULE_TEXT
+
+        if (!stopDirectIndependentBackend()) {
+            LogUtil.e(
+                AppConfig.TAG,
+                "StartCore-Manager: independent direct-core stop failed mode=VPN phase=stop"
+            )
+            return false
+        }
+        currentVpnInterface = null
+        if (wasRuleSnapshot) {
+            try {
+                if (!DirectCoreRulesRepository().recordStopped()) {
+                    LogUtil.e(
+                        AppConfig.TAG,
+                        "StartCore-Manager: failed to clear active rule version after stop"
+                    )
+                }
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "StartCore-Manager: failed to update rule activation state", e)
+            }
+        }
+
+        if (notify) {
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
+        }
+        NotificationManager.cancelNotification()
+        try {
+            service.unregisterReceiver(mMsgReceive)
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to unregister receiver", e)
+        }
+        return true
+    }
+
     /**
      * Subscribes to upstream network changes for whichever run mode is active.
      * All three services share this manager, so the tunnel recovers from a handover in proxy only
@@ -428,11 +625,20 @@ object CoreServiceManager {
         if (networkMonitor != null) return
 
         val connectivity = service.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        networkMonitor = NetworkMonitor(
+        var monitor: NetworkMonitor? = null
+        monitor = NetworkMonitor(
             connectivity = connectivity,
             onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },
-            onHandover = { reloadCore() },
-        ).also { it.register() }
+            onHandover = {
+                if (!DirectCoreTestSelection.isAvailable() ||
+                    (networkMonitor === monitor && directIndependentController.isRunning())
+                ) {
+                    reloadCore()
+                }
+            },
+        )
+        networkMonitor = monitor
+        monitor.register()
     }
 
     /**
@@ -445,6 +651,7 @@ object CoreServiceManager {
      * @return True if the core is running again.
      */
     private fun reloadCore(): Boolean {
+        if (DirectCoreTestSelection.isAvailable()) return reloadIndependentCore()
         if (isReloading) return false
         val service = getService() ?: return false
         if (!isRunning()) return false
@@ -478,12 +685,38 @@ object CoreServiceManager {
         }
     }
 
+    private fun reloadIndependentCore(): Boolean {
+        if (isReloading) return false
+        val service = getService() ?: return false
+        if (!directIndependentController.isRunning()) return false
+        val snapshot = directIndependentController.activeSnapshot() ?: return false
+        val tunFd = currentVpnInterface
+
+        return try {
+            isReloading = true
+            connectionTestScope.coroutineContext.cancelChildren()
+            LogUtil.i(AppConfig.TAG, "StartCore-Manager: independent direct-core reload start...")
+            launchIndependentDirectCore(service, tunFd, snapshot, isReload = true)
+            LogUtil.i(AppConfig.TAG, "StartCore-Manager: independent direct-core reload finished")
+            true
+        } catch (e: Exception) {
+            val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
+            LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to reload independent direct-core: $message", e)
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+            false
+        } finally {
+            isReloading = false
+        }
+    }
+
     /**
      * Queries and resets all outbound traffic counters in one core call.
      * Go side format: tag,direction,value;tag,direction,value;
      */
     fun queryAllOutboundTrafficStats(): List<OutboundTrafficStat> {
-        // Direct-core does not expose Xray traffic-stat tags; never query the stopped Xray core.
+        // Independent test mode and direct-core expose no Xray traffic-stat tags; never query
+        // the legacy Xray controller for them.
+        if (DirectCoreTestSelection.isAvailable()) return emptyList()
         if (directCoreController.isActive()) return emptyList()
         // The stats manager is gone once the core stops, querying it then reaches into freed state.
         if (!isRunning()) return emptyList()
@@ -519,7 +752,7 @@ object CoreServiceManager {
      */
     private fun measureV2rayDelay(requestId: String) {
         val service = getService() ?: return
-        if (directCoreController.isActive()) {
+        if (DirectCoreTestSelection.isAvailable() || directCoreController.isActive()) {
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
             return
         }
@@ -714,7 +947,17 @@ object CoreServiceManager {
                     CoroutineScope(Dispatchers.Default).launch {
                         try {
                             serviceControl.stopService()
-                            delay(500L)
+                            if (DirectCoreTestSelection.isAvailable()) {
+                                if (isRunning() || directIndependentController.isOwned()) {
+                                    LogUtil.e(
+                                        AppConfig.TAG,
+                                        "StartCore-Manager: restart aborted because independent stop was not confirmed mode=VPN phase=restart"
+                                    )
+                                    return@launch
+                                }
+                            } else {
+                                delay(500L)
+                            }
                             LauncherManager.startService(serviceControl.getService())
                         } finally {
                             pendingResult.finish()

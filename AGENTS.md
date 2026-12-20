@@ -186,3 +186,28 @@ whitespace outside touched declarations or reorder imports except as the diff re
   issue requires it. Keep a stable path for supported non-preview devices, gate by runtime API or
   feature availability, and test both paths. After an API guard, opt-in, or lint suppression, run
   `:app:lintPlaystoreDebug` and also `:app:lintFdroidDebug` when behavior differs by distribution.
+
+## Personal direct-core branch: fast physical-device feedback (owner decision, 2026-12-21)
+
+For development on the personal `codex/direct-core` branch with the independent
+`com.v2ray.ang.directtest` package, the owner requires a fast feedback loop:
+**edit → targeted checks → arm64 APK → install on the connected OnePlus 13T → verify → report**.
+
+- Use `bash direct-core/dev-arm64.sh` for development APK builds, app-only changes reuse the
+  cached independent AAR. Always use offline Gradle without a persistent daemon. Do not build the
+  other three ABIs or run both full JVM suites on every edit; keep full ABI and release checks for
+  integration milestones. Retain the complete release AAR outside the single-ABI override.
+- Once the new APK is built and its package/ABI verified, promptly update only
+  `com.v2ray.ang.directtest` on the authorized connected OnePlus 13T via ADB (USB preferred).
+  Verify the install timestamp and open the package for the owner's immediate validation.
+  Do not uninstall, overwrite, modify, or clear data belonging to the original app or other
+  packages. Do not turn on/off a live VPN, Wi-Fi, or modify the owner's gateway without
+  authorization. If the owner is actively testing, avoid interfering with their manual test.
+- Report build, install, and device validation separately; never call a build a device test.
+  If the phone is unavailable or an OS authorization is required, report it promptly and keep the
+  APK ready. Do not hold the completed APK behind further nonessential investigation.
+- The owner prefers direct handling of small changes and short targeted validation, rather than
+  a high-thinking delegated agent repeatedly reviewing or rebuilding. For delegated longer tasks,
+  report concrete milestones and blockers promptly, then deliver the verified result proactively.
+- This workflow is development-specific. It does not replace required release, security, or
+  integration acceptance gates or authorize commits/pushes to remote branches.

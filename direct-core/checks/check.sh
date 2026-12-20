@@ -13,8 +13,13 @@ if [[ ${WITH_ENGINE:-0} == 1 ]]; then
     mkdir -p "$tmp/subscriptions"
     "${java_bin}javac" --release 11 -d "$tmp/subscriptions" \
         "$base/native/android/com/v2ray/ang/directcore/RuleSubscriptions.java" \
-        "$base/checks/CheckSubscriptions.java"
+        "$base/native/android/com/v2ray/ang/directcore/GeoSiteCatalog.java" \
+        "$base/checks/CheckSubscriptions.java" \
+        "$base/checks/CheckGeoSite.java"
     "${java_bin}java" -cp "$tmp/subscriptions" com.v2ray.ang.directcore.CheckSubscriptions
+    "${java_bin}java" -cp "$tmp/subscriptions" com.v2ray.ang.directcore.CheckGeoSite \
+        "$base/checks/fixtures/geosite-google.source.txt" \
+        "$base/checks/fixtures/geosite-google.rule-set.txt"
 fi
 (cd policy && go build -o "$tmp/direct-policy" ./cmd/direct-policy)
 cc -shared -fPIC -pthread native/src/{direct_runtime,direct_config}.c -o "$tmp/policy.so"
@@ -37,13 +42,7 @@ else
 fi
 cc -Isrc "$base/checks/runner.c" "${libs[@]}" -pthread -o runner
 python3 -u "$base/checks/flows.py" ./direct-policy ./runner
-if [[ $(uname) == Darwin ]]; then
-    jdk=${JAVA_HOME:-$(/usr/libexec/java_home)}
-    cc -dynamiclib -DANDROID -Isrc -I"$jdk/include" -I"$jdk/include/darwin" \
-        "$base/native/src/direct_jni.c" "${libs[@]}" -pthread -o libdirectcore.dylib
-    "$jdk/bin/javac" -d . "$base/native/android/com/v2ray/ang/directcore/"{DirectCore,DirectCorePolicy}.java "$base/checks/CheckBridge.java"
-    "$jdk/bin/java" -Djava.library.path=. -cp . com.v2ray.ang.directcore.CheckBridge
-fi
+engine_built=0
 if [[ ${WITH_ENGINE:-0} == 1 ]]; then
     case $(uname) in
         Darwin) engine=libdcengine.dylib ;;
@@ -51,6 +50,19 @@ if [[ ${WITH_ENGINE:-0} == 1 ]]; then
         *) exit 1 ;;
     esac
     (cd "$base/engine" && go build -mod=readonly -tags with_utls -buildmode=c-shared -o "$tmp/$engine" ./cmd/dcengine)
+    engine_built=1
+fi
+if [[ $(uname) == Darwin ]]; then
+    jdk=${JAVA_HOME:-$(/usr/libexec/java_home)}
+    cc -dynamiclib -DANDROID -Isrc -I"$jdk/include" -I"$jdk/include/darwin" \
+        "$base/native/src/direct_jni.c" "${libs[@]}" -pthread -o libdirectcore.dylib
+    "$jdk/bin/javac" -d . "$base/native/android/com/v2ray/ang/directcore/"{DirectCore,DirectCorePolicy}.java "$base/checks/CheckBridge.java" "$base/checks/CheckPreflight.java"
+    "$jdk/bin/java" -Djava.library.path=. -cp . com.v2ray.ang.directcore.CheckBridge
+    if [[ $engine_built == 1 ]]; then
+        "$jdk/bin/java" -Djava.library.path=. -cp . com.v2ray.ang.directcore.CheckPreflight
+    fi
+fi
+if [[ ${WITH_ENGINE:-0} == 1 ]]; then
     cc -Isrc "$base/checks/v2runner.c" "${libs[@]}" -pthread -ldl -o v2runner
     cd "$base/engine"; DC_TUNNEL_RUNNER="$tmp/v2runner" go test -tags with_utls -count=1 -run '^TestTunnelToVision$' -v ./outbound
 fi

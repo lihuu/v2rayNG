@@ -29,6 +29,7 @@ internal object DirectCoreProfileMapper {
     private const val PRIMARY_OUTBOUND = "primary"
     private const val MAX_TEXT_RULES = 100000
     private const val MAX_TEXT_BYTES = 16 * 1024 * 1024
+    private const val MAX_CONFIG_BYTES = 1024 * 1024
 
     private val allowedFingerprints = setOf(
         "chrome", "chrome_psk", "chrome_psk_shuffle", "chrome_padding_psk_shuffle",
@@ -65,6 +66,141 @@ internal object DirectCoreProfileMapper {
         endpointResolver = endpointResolver,
         isCancelled = isCancelled,
     )
+
+    /**
+     * Independent text-rule configuration. The snapshot supplies rule text, local set bodies and
+     * explicit alias -> stable node GUID bindings; node credentials are mapped from the resolved
+     * profile map only and never appear in the snapshot. Preflight may keep domain endpoints
+     * unresolved so the kernel reports pending_resolution without any network access.
+     */
+    fun buildRuleTextConfig(
+        ruleText: String,
+        ruleSets: List<DirectCoreRuleSet>,
+        bindings: List<DirectCorePolicyBinding>,
+        profilesByGuid: Map<String, ProfileItem>,
+        dnsUpstream: String,
+        mtu: Int,
+        dnsTtlSeconds: Int = DEFAULT_DNS_TTL_SECONDS,
+        allowUnresolvedServer: Boolean = false,
+        endpointResolver: DirectCoreEndpointResolver? = null,
+        isCancelled: () -> Boolean = { false },
+        ruleSetFiles: List<DirectCoreRuleSetFile> = emptyList(),
+        fakeIP: Boolean = true,
+        sniffing: Boolean = false,
+        fragment: Boolean = false,
+        remoteDns: String = "1.1.1.1:53",
+        mux: Boolean = false,
+    ): Result {
+        if (mtu !in MIN_MTU..MAX_MTU) return failure("direct-core: mtu out of range")
+        if (dnsTtlSeconds !in MIN_DNS_TTL_SECONDS..MAX_DNS_TTL_SECONDS) {
+            return failure("direct-core: dns ttl out of range")
+        }
+        val upstream = normalizeUpstreamOrNull(dnsUpstream)
+            ?: return failure("direct-core: dns upstream must be a literal IP with port")
+        val remote = normalizeUpstreamOrNull(remoteDns)
+            ?: return failure("direct-core: remote DNS must be a literal IP with port")
+        if (bindings.isEmpty()) return failure("direct-core: at least one policy binding is required")
+
+        val outbounds = JsonArray()
+        val groups = JsonObject()
+        val resolvedHosts = mutableMapOf<String, String>()
+        val guidToOutbound = linkedMapOf<String, String>()
+        val seenAliases = mutableSetOf<String>()
+        for (binding in bindings) {
+            val alias = binding.alias.trim()
+            if (alias.isEmpty()) return failure("direct-core: policy alias is required")
+            val lowAlias = alias.lowercase(Locale.ROOT)
+            if (lowAlias == "direct" || lowAlias == "reject" || lowAlias == "final") {
+                return failure("direct-core: policy alias conflicts with a reserved name")
+            }
+            if (!seenAliases.add(lowAlias)) return failure("direct-core: duplicate policy alias")
+            val guid = binding.guid.trim()
+            if (guid.isEmpty()) return failure("direct-core: policy binding requires a stable node GUID")
+            val outboundName = guidToOutbound.getOrPut(guid) {
+                val target = profilesByGuid[guid]
+                    ?: return failure("direct-core: bound node is missing or was replaced")
+                val name = "node-${guidToOutbound.size + 1}"
+                when (val mapped = mapOutbound(
+                    profile = target,
+                    name = name,
+                    endpointResolver = endpointResolver,
+                    resolvedHosts = resolvedHosts,
+                    isCancelled = isCancelled,
+                    allowUnresolvedServer = allowUnresolvedServer,
+                )) {
+                    is OutboundResult.Success -> outbounds.add(mapped.json)
+                    is OutboundResult.Failure -> return failure(mapped.message)
+                }
+                name
+            }
+            if (seenAliases.any { it != lowAlias && it == outboundName.lowercase(Locale.ROOT) }) {
+                return failure("direct-core: policy alias conflicts with a node outbound")
+            }
+            groups.addProperty(alias, outboundName)
+        }
+
+        val ruleSetsObject = JsonObject()
+        val ruleSetFilesObject = JsonObject()
+        val seenSetIds = mutableSetOf<String>()
+        for (set in ruleSets) {
+            val id = set.id.trim()
+            if (id.isEmpty() || id.any { it.isISOControl() }) {
+                return failure("direct-core: invalid rule set id")
+            }
+            if (!seenSetIds.add(id.lowercase(Locale.ROOT))) return failure("direct-core: duplicate rule set id")
+            if (!set.enabled) continue
+            ruleSetsObject.addProperty(id, set.body)
+        }
+        for (file in ruleSetFiles) {
+            val id = file.id.trim()
+            if (id.isEmpty() || id.any { it.isISOControl() }) {
+                return failure("direct-core: invalid rule set file id")
+            }
+            if (!seenSetIds.add(id.lowercase(Locale.ROOT))) {
+                return failure("direct-core: duplicate rule set id")
+            }
+            val path = file.path.trim()
+            val sha = file.sha256.trim().lowercase(Locale.ROOT)
+            if (path.isEmpty() || path.any { it.isISOControl() }) {
+                return failure("direct-core: invalid rule set file path")
+            }
+            if (sha.length != 64 || sha.any { it !in "0123456789abcdef" }) {
+                return failure("direct-core: invalid rule set file digest")
+            }
+            ruleSetFilesObject.add(
+                id,
+                JsonObject().apply {
+                    addProperty("path", path)
+                    addProperty("sha256", sha)
+                },
+            )
+        }
+
+        val dns = JsonObject().apply {
+            addProperty("upstream", upstream)
+            addProperty("ttl", dnsTtlSeconds)
+            addProperty("fakeIP", fakeIP)
+            addProperty("remote", remote)
+        }
+        val root = JsonObject().apply {
+            addProperty("version", 2)
+            addProperty("sniffing", sniffing)
+            addProperty("fragment", fragment)
+            addProperty("mux", mux)
+            addProperty("mtu", mtu)
+            add("dns", dns)
+            add("outbounds", outbounds)
+            addProperty("ruleText", ruleText)
+            if (ruleSetsObject.size() > 0) add("ruleSets", ruleSetsObject)
+            if (ruleSetFilesObject.size() > 0) add("ruleSetFiles", ruleSetFilesObject)
+            add("groups", groups)
+        }
+        val json = root.toString()
+        if (json.toByteArray(Charsets.UTF_8).size > MAX_CONFIG_BYTES) {
+            return failure("direct-core: configuration exceeds native size limit")
+        }
+        return Result.Success(json)
+    }
 
     fun buildConfig(
         profile: ProfileItem,
@@ -241,6 +377,7 @@ internal object DirectCoreProfileMapper {
         endpointResolver: DirectCoreEndpointResolver?,
         resolvedHosts: MutableMap<String, String>,
         isCancelled: () -> Boolean,
+        allowUnresolvedServer: Boolean = false,
     ): OutboundResult {
         if (profile.configType != EConfigType.VLESS) {
             return OutboundResult.Failure("direct-core: unsupported profile type")
@@ -306,36 +443,39 @@ internal object DirectCoreProfileMapper {
         } else {
             val host = normalizeEndpointDomain(rawServer)
                 ?: return OutboundResult.Failure("direct-core: invalid node server")
-            if (endpointResolver == null) {
+            if (allowUnresolvedServer) {
+                host
+            } else if (endpointResolver == null) {
                 return OutboundResult.Failure("direct-core: node server must be a literal IP or resolvable domain")
-            }
+            } else {
             if (isCancelled()) {
                 return OutboundResult.Failure("direct-core: node server DNS resolution cancelled")
             }
-            resolvedHosts[host] ?: run {
-                val resolved = try {
-                    endpointResolver.resolve(host, DNS_RESOLUTION_TIMEOUT_MS, isCancelled)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return OutboundResult.Failure("direct-core: node server DNS resolution cancelled")
-                } catch (_: Exception) {
-                    return OutboundResult.Failure("direct-core: node server DNS resolution failed")
-                }
-                when (resolved) {
-                    is DirectCoreResolveResult.Success -> {
-                        if (isCancelled()) {
-                            return OutboundResult.Failure("direct-core: node server DNS resolution cancelled")
-                        }
-                        val address = resolved.address.trim()
-                        if (!isUsableResolvedAddress(address)) {
-                            return OutboundResult.Failure("direct-core: node server resolved to invalid address")
-                        }
-                        resolvedHosts[host] = address
-                        address
+                resolvedHosts[host] ?: run {
+                    val resolved = try {
+                        endpointResolver.resolve(host, DNS_RESOLUTION_TIMEOUT_MS, isCancelled)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return OutboundResult.Failure("direct-core: node server DNS resolution cancelled")
+                    } catch (_: Exception) {
+                        return OutboundResult.Failure("direct-core: node server DNS resolution failed")
                     }
+                    when (resolved) {
+                        is DirectCoreResolveResult.Success -> {
+                            if (isCancelled()) {
+                                return OutboundResult.Failure("direct-core: node server DNS resolution cancelled")
+                            }
+                            val address = resolved.address.trim()
+                            if (!isUsableResolvedAddress(address)) {
+                                return OutboundResult.Failure("direct-core: node server resolved to invalid address")
+                            }
+                            resolvedHosts[host] = address
+                            address
+                        }
 
-                    is DirectCoreResolveResult.Failure -> {
-                        return OutboundResult.Failure(resolutionFailureMessage(resolved.reason))
+                        is DirectCoreResolveResult.Failure -> {
+                            return OutboundResult.Failure(resolutionFailureMessage(resolved.reason))
+                        }
                     }
                 }
             }

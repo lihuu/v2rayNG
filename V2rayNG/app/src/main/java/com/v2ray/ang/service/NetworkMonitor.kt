@@ -11,6 +11,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 
 /**
@@ -34,7 +36,10 @@ class NetworkMonitor(
 
     private var upstream: Network? = null
     private var handoverJob: Job? = null
+    @Volatile
     private var registered = false
+    private var callbackRegistered = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * Unfortunately registerDefaultNetworkCallback is going to return our VPN interface:
@@ -55,6 +60,7 @@ class NetworkMonitor(
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            if (!registered) return
             val previous = upstream
             upstream = network
             onUnderlyingNetworksChanged(arrayOf(network))
@@ -64,11 +70,13 @@ class NetworkMonitor(
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            if (!registered) return
             // it's a good idea to refresh capabilities
             onUnderlyingNetworksChanged(arrayOf(network))
         }
 
         override fun onLost(network: Network) {
+            if (!registered) return
             onUnderlyingNetworksChanged(null)
         }
     }
@@ -80,6 +88,7 @@ class NetworkMonitor(
         if (registered) return
         try {
             connectivity.requestNetwork(request, callback)
+            callbackRegistered = true
             registered = true
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "NetworkMonitor: Failed to request network", e)
@@ -90,11 +99,13 @@ class NetworkMonitor(
      * Stops watching and drops the tracked state. Safe to call more than once.
      */
     fun unregister() {
+        registered = false
         handoverJob?.cancel()
         handoverJob = null
+        scope.coroutineContext.cancelChildren()
         upstream = null
-        if (!registered) return
-        registered = false
+        if (!callbackRegistered) return
+        callbackRegistered = false
         try {
             connectivity.unregisterNetworkCallback(callback)
         } catch (e: Exception) {
@@ -105,9 +116,10 @@ class NetworkMonitor(
     private fun scheduleHandover(network: Network) {
         LogUtil.i(AppConfig.TAG, "NetworkMonitor: Upstream is now $network")
         handoverJob?.cancel()
-        handoverJob = CoroutineScope(Dispatchers.IO).launch {
+        handoverJob = scope.launch {
             try {
                 delay(HANDOVER_DEBOUNCE_MS)
+                if (!registered) return@launch
                 onHandover()
             } catch (e: CancellationException) {
                 throw e

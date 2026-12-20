@@ -26,3 +26,7 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 	}
 	return nil, ErrUnsupportedBuild
 }
+
+func DialMuxTransport(ctx context.Context, cfg Config) (net.Conn, error) {
+	return nil, ErrUnsupportedBuild
+}

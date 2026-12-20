@@ -73,4 +73,42 @@ func DCEGetDiagnostics(buf *C.char, capacity C.int) C.int {
 	return 0
 }
 
+func writeCResult(out *C.char, capacity C.int, text string) C.int {
+	if out == nil || capacity <= 0 {
+		return 1
+	}
+	if len(text)+1 > int(capacity) {
+		return 2
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(out)), int(capacity))
+	copy(dst, text)
+	dst[len(text)] = 0
+	return 0
+}
+
+// DCEPreflight validates rules and policy symbols without a TUN, network
+// resolution, dialing or touching the active engine. It writes a JSON result
+// (including structured errors) into out.
+//
+//export DCEPreflight
+func DCEPreflight(config *C.char, out *C.char, capacity C.int) C.int {
+	if config == nil || out == nil || capacity <= 0 {
+		return 1
+	}
+	return writeCResult(out, capacity, route.PreflightJSON(C.GoString(config)))
+}
+
+// DCEExplain predicts the routing decision using the same compiled winner as
+// live connections. It has no TUN, dial or active-engine side effects and
+// writes a JSON result into out.
+//
+//export DCEExplain
+func DCEExplain(config *C.char, host *C.char, network *C.char, port C.int, out *C.char, capacity C.int) C.int {
+	if config == nil || host == nil || network == nil || out == nil || capacity <= 0 {
+		return 1
+	}
+	return writeCResult(out, capacity,
+		route.ExplainJSON(C.GoString(config), C.GoString(host), C.GoString(network), int(port)))
+}
+
 func main() {}

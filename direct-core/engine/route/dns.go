@@ -331,9 +331,29 @@ func dnsErrorResponse(id uint16, rcode dnsmessage.RCode) ([]byte, error) {
 	return msg.Pack()
 }
 
+// dnsDomainDest conservatively classifies a domain for A/AAAA interception.
+// DNS queries have no port/network context: a domain is rejected early only
+// when an unconditional reject matches and no earlier conditional rule could
+// allow the domain for some connection context. Otherwise FakeIP is returned
+// and the real connection performs the exact port/network decision.
+func (e *Engine) dnsDomainDest(name string) destination {
+	dec := e.matchDomainDecision(name, "", 0, false)
+	if dec.dest.kind != actionReject {
+		return dec.dest
+	}
+	if earlier, ok := e.matchDomainPotential(name, dec.order); ok && earlier.dest.kind != actionReject {
+		return earlier.dest
+	}
+	return dec.dest
+}
+
 // handleDNSQuery validates and answers one intercepted DNS query without
 // forwarding it to upstream.
 func (e *Engine) handleDNSQuery(raw []byte) ([]byte, error) {
+	return e.handleDNSQueryContext(e.baseCtx, raw)
+}
+
+func (e *Engine) handleDNSQueryContext(ctx context.Context, raw []byte) ([]byte, error) {
 	if len(raw) < 12 || len(raw) > 65535 {
 		if diagnosticsEnabled.Load() {
 			e.diag.dnsFormatErr.Add(1)
@@ -362,7 +382,7 @@ func (e *Engine) handleDNSQuery(raw []byte) ([]byte, error) {
 		}
 		return dnsErrorResponse(msg.ID, dnsmessage.RCodeFormatError)
 	}
-	dest := e.matchDomain(name)
+	dest := e.dnsDomainDest(name)
 	if dest.kind == actionReject {
 		if diagnosticsEnabled.Load() {
 			e.diag.dnsRefused.Add(1)
@@ -411,6 +431,17 @@ func (e *Engine) handleDNSQuery(raw []byte) ([]byte, error) {
 	}
 	switch q.Type {
 	case dnsmessage.TypeA, dnsmessage.TypeAAAA:
+		if !e.fakeIPEnabled {
+			data, err := e.realDNSAnswer(ctx, msg, name, dest, e.remoteDNS, e.realAssociations)
+			if err == nil {
+				return data, nil
+			}
+			if diagnosticsEnabled.Load() {
+				e.diag.dnsServfail.Add(1)
+			}
+			resp.RCode = dnsmessage.RCodeServerFailure
+			return resp.Pack()
+		}
 		slot, ok := e.fake.allocate(name)
 		if !ok {
 			if diagnosticsEnabled.Load() {

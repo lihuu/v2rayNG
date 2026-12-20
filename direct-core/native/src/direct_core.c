@@ -317,6 +317,27 @@ direct_core_is_running (void)
 }
 
 int
+direct_core_preflight (const char *json, char *out, size_t out_len)
+{
+    if (!json || !out || out_len == 0 || out_len > 0x7fffffffU)
+        return -1;
+    out[0] = '\0';
+    return direct_relay_preflight (json, out, (int)out_len);
+}
+
+int
+direct_core_explain (const char *json, const char *host, const char *network,
+                     int port, char *out, size_t out_len)
+{
+    if (!json || !host || !network || !out || out_len == 0 ||
+        out_len > 0x7fffffffU)
+        return -1;
+    out[0] = '\0';
+    return direct_relay_explain (json, host, network, port, out,
+                                  (int)out_len);
+}
+
+int
 direct_core_set_diagnostics_enabled (int enabled)
 {
     atomic_store_explicit (&g_diag_enabled, enabled ? 1 : 0,
