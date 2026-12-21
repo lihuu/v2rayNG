@@ -19,6 +19,7 @@ V2rayNG/app/release/output.json
 /build
 /captures
 V2rayNG/app/build
+direct-core/native/build/
 V2rayNG/build
 V2rayNG/local.properties
 

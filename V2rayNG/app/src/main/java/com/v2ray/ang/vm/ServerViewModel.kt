@@ -2,12 +2,14 @@ package com.v2ray.ang.vm
 
 import android.app.Application
 import androidx.lifecycle.viewModelScope
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.CertificateFingerprintManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.server.ServerUiState
 import com.v2ray.ang.util.JsonUtil
 import kotlinx.coroutines.Dispatchers
@@ -25,16 +27,22 @@ class ServerViewModel(application: Application) : BaseViewModel(application) {
         return existingConfig ?: ProfileItem.create(serverConfigType)
     }
 
-    fun validateBasicConfig(state: ServerUiState): Boolean {
-        val remarksErr = state.remarks.isBlank()
+    fun validateBasicConfig(state: ServerUiState, editGuid: String = ""): Boolean {
+        val remarks = state.remarks.trim()
+        val remarksBlank = remarks.isBlank()
+        val remarksReserved = !remarksBlank && remarks in AppConfig.BUILTIN_OUTBOUND_TAGS
+        val remarksConflict = !remarksBlank && !remarksReserved &&
+                SettingsManager.isRemarksConflict(remarks, editGuid.ifEmpty { null })
         val addressErr = state.address.isBlank()
         val portErr = state.configType != EConfigType.HYSTERIA2 && (state.port.toIntOrNull() ?: 0) <= 0
 
-        state.isRemarksError = remarksErr
+        if (remarksReserved) toast(R.string.profile_remarks_reserved)
+        if (remarksConflict) toast(R.string.profile_remarks_conflict)
+        state.isRemarksError = remarksBlank || remarksReserved || remarksConflict
         state.isAddressError = addressErr
         state.isPortError = portErr
 
-        return !(remarksErr || addressErr || portErr)
+        return !(state.isRemarksError || addressErr || portErr)
     }
 
     fun validateCommonConfig(state: ServerUiState, config: ProfileItem): Boolean {
@@ -78,14 +86,17 @@ class ServerViewModel(application: Application) : BaseViewModel(application) {
         validateProtocolConfig: (ProfileItem) -> Boolean = { true },
         onSaved: (String, Boolean) -> Unit
     ): Boolean {
-        if (!validateBasicConfig(state)) return false
+        if (!validateBasicConfig(state, editGuid)) return false
         val config = state.toProfileItem(initialConfig)
+        config.remarks = config.remarks.trim()
         if (!validateCommonConfig(state, config)) return false
         if (!validateProtocolConfig(config)) return false
 
         config.description = AngConfigManager.generateDescription(config)
         if (config.subscriptionId.isEmpty() && !subscriptionId.isNullOrEmpty()) {
-            config.subscriptionId = subscriptionId
+            val targetSub = MmkvManager.decodeSubscription(subscriptionId)
+            // Never attach a newly created manual node into a remote-URL subscription group.
+            config.subscriptionId = if (targetSub != null && targetSub.url.isNotBlank()) "" else subscriptionId
         }
         val savedGuid = MmkvManager.encodeServerConfig(editGuid, config)
         toastSuccess(R.string.toast_success)

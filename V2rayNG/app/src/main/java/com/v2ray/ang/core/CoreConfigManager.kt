@@ -315,46 +315,24 @@ object CoreConfigManager {
         existingTags: MutableSet<String>,
         v2rayConfig: V2rayConfig,
     ) {
-        val chainOutbounds = resolvedOutbound.resolvedEntries
-            .mapNotNull { convertProfile2Outbound(it) }
-            .toMutableList()
-        if (chainOutbounds.isEmpty()) {
-            LogUtil.w(AppConfig.TAG, "PROXYCHAIN resolved outbound '${resolvedOutbound.tag}' has no valid profiles, skipping")
-            return
-        }
-        if (chainOutbounds.size == 1) {
-            val outbound = chainOutbounds.first()
-            outbound.tag = resolvedOutbound.tag
-            if (prepend) {
-                v2rayConfig.outbounds.add(0, outbound)
-            } else {
-                v2rayConfig.outbounds.add(outbound)
-            }
-            existingTags.add(resolvedOutbound.tag)
-            return
-        }
-
-        val chainTags = chainOutbounds.mapIndexed { index, _ ->
-            if (index == 0) {
-                resolvedOutbound.tag
-            } else {
-                "${AppConfig.TAG_PROXY}-${resolvedOutbound.tag}-$index"
-            }
-        }
-        if (chainTags.any { it in existingTags }) {
-            LogUtil.w(
-                AppConfig.TAG,
-                "PROXYCHAIN resolved outbound '${resolvedOutbound.tag}' has colliding hop tags, skipping"
+        val dialerEntries = resolvedOutbound.resolvedEntries
+        if (dialerEntries.size < 2) {
+            error(
+                "Proxy chain '${resolvedOutbound.tag}' requires at least 2 valid profiles, " +
+                        "but only ${dialerEntries.size} found"
             )
-            return
         }
 
-        chainOutbounds.forEachIndexed { index, outbound ->
-            outbound.tag = chainTags[index]
-        }
-        for (i in 0 until chainOutbounds.size - 1) {
-            chainOutbounds[i].ensureSockopt().dialerProxy = chainOutbounds[i + 1].tag
-        }
+        val chainOutbounds = CoreProxyChainSupport.buildChainOutboundsFromDialerOrder(
+            chainTag = resolvedOutbound.tag,
+            dialerMembers = dialerEntries.map { it.profile },
+            convert = { profile ->
+                CoreOutboundBuilder.convert(profile)
+                    ?: error("Could not convert chain member '${profile.remarks}' to outbound")
+            },
+            existingTags = existingTags,
+            existingBalancerTags = v2rayConfig.routing.balancers.orEmpty().mapTo(mutableSetOf()) { it.tag },
+        )
 
         if (prepend) {
             v2rayConfig.outbounds.addAll(0, chainOutbounds)
@@ -1229,7 +1207,7 @@ object CoreConfigManager {
     }
 
     internal fun buildUserRule(item: RulesetItem, resolveUids: (List<String>) -> List<String>): V2rayConfig.RoutingBean.RulesBean? {
-        val rule = JsonUtil.fromJson(JsonUtil.toJson(item), V2rayConfig.RoutingBean.RulesBean::class.java) ?: return null
+        val rule = CoreRoutingRuleMapper.map(item)
         val packages = item.process.orEmpty()
         // Dropping only the process condition would apply the remaining conditions to every app.
         if (packages.isNotEmpty()) rule.process = resolveUids(packages).ifEmpty { return null }
@@ -1267,23 +1245,15 @@ object CoreConfigManager {
             rule.ip = updatedIpList
         }
 
-        val outboundTag = rule.outboundTag
-
-        // Route rules targeting a custom policy-group tag should hit its balancer.
-        policyGroupBalancerTags[outboundTag]?.let { balancerTag ->
-            rule.outboundTag = null
-            rule.balancerTag = balancerTag
-        }
-
-        // If the outbound tag is a custom one that failed to inject, fall back to proxy
-        if (!outboundTag.isNullOrBlank()
-            && outboundTag !in policyGroupBalancerTags
-            && outboundTag !in AppConfig.BUILTIN_OUTBOUND_TAGS
-            && v2rayConfig.outbounds.none { it.tag == outboundTag }
-        ) {
-            LogUtil.w(AppConfig.TAG, "Outbound tag '$outboundTag' not found, falling back to '${AppConfig.TAG_PROXY}'")
-            rule.outboundTag = AppConfig.TAG_PROXY
-        }
+        val outboundTags = v2rayConfig.outbounds.mapTo(mutableSetOf()) { it.tag }
+        val balancerTags = v2rayConfig.routing.balancers.orEmpty().mapTo(mutableSetOf()) { it.tag }
+        CoreRoutingRuleMapper.resolveOutbound(
+            rule = rule,
+            builtinTags = AppConfig.BUILTIN_OUTBOUND_TAGS,
+            outboundTags = outboundTags,
+            balancerTags = balancerTags,
+            policyGroupBalancerTags = policyGroupBalancerTags,
+        )
 
         v2rayConfig.routing.rules.add(rule)
     }

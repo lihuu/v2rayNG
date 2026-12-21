@@ -9,21 +9,22 @@ import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
-import libv2ray.Libv2ray
+import com.v2ray.ang.core.CoreNativeManager
 
 object CertificateFingerprintManager {
     private const val TIMEOUT_MS = 5000L
 
     fun fetchForManualFill(profile: ProfileItem): String? {
+        if (!CoreNativeManager.supportsLegacyRuntime) return null
         val request = buildRequest(profile) ?: return null
         // alpn can be "h2,http/1.1" so need to split by parts
         val alpn = profile.alpn.orEmpty().split(",").map { it.trim() }
         val useQuic = profile.configType == EConfigType.HYSTERIA2 ||
                 (profile.configType == EConfigType.MASQUE && ("h2" !in alpn || "h3" in alpn))
         val result = if (useQuic) {
-            fetch("quic", request) { Libv2ray.fetchQuicCertSha256(it) }
+            fetch("quic", request) { CoreNativeManager.fetchQuicCertSha256(it) }
         } else {
-            fetch("tls", request) { Libv2ray.fetchTlsCertSha256(it) }
+            fetch("tls", request) { CoreNativeManager.fetchTlsCertSha256(it) }
         }
 
         return result
@@ -61,10 +62,11 @@ object CertificateFingerprintManager {
     private fun fetch(
         type: String,
         request: CertSha256Request,
-        fetcher: (String) -> String,
+        fetcher: (String) -> String?,
     ): CertSha256Result? {
         return try {
-            JsonUtil.fromJsonSafe(fetcher(JsonUtil.toJson(request)), CertSha256Result::class.java)
+            val payload = fetcher(JsonUtil.toJson(request)) ?: return null
+            JsonUtil.fromJsonSafe(payload, CertSha256Result::class.java)
         } catch (e: UnsatisfiedLinkError) {
             LogUtil.e(AppConfig.TAG, "Fetch $type cert SHA-256 API missing in libv2ray", e)
             null

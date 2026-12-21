@@ -49,6 +49,7 @@ import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.mobile.compose.FormDropdownField
@@ -135,7 +136,16 @@ class ServerGroupActivity : BaseComponentActivity() {
         testOutbounds: Boolean,
         fallbackTag: String,
     ): Boolean {
-        if (remarks.isBlank()) {
+        val cleanRemarks = remarks.trim()
+        if (cleanRemarks.isBlank()) {
+            return false
+        }
+        if (cleanRemarks in com.v2ray.ang.AppConfig.BUILTIN_OUTBOUND_TAGS) {
+            toast(R.string.profile_remarks_reserved)
+            return false
+        }
+        if (SettingsManager.isRemarksConflict(cleanRemarks, editGuid.ifEmpty { null })) {
+            toast(R.string.profile_remarks_conflict)
             return false
         }
 
@@ -143,7 +153,7 @@ class ServerGroupActivity : BaseComponentActivity() {
             MmkvManager.decodeServerConfig(editGuid)
                 ?: ProfileItem.create(EConfigType.POLICYGROUP)
 
-        config.remarks = remarks.trim()
+        config.remarks = cleanRemarks
         config.policyGroupFilter = filter.trim()
         config.policyGroupType = typeIdx.toString()
         config.policyGroupSubscriptionId =
@@ -155,7 +165,8 @@ class ServerGroupActivity : BaseComponentActivity() {
             config.subscriptionId.isEmpty() &&
             !subscriptionId.isNullOrEmpty()
         ) {
-            config.subscriptionId = subscriptionId.orEmpty()
+            val targetSub = MmkvManager.decodeSubscription(subscriptionId.orEmpty())
+            config.subscriptionId = if (targetSub != null && targetSub.url.isNotBlank()) "" else subscriptionId.orEmpty()
         }
 
         val typeDisplay =
@@ -259,6 +270,7 @@ fun ServerGroupScreen(
     val supportsObservatory = BalancerStrategyType.from(selectedType).supportsObservatory
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(

@@ -6,12 +6,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -29,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -38,19 +35,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.v2ray.ang.AppConfig.BUILTIN_OUTBOUND_TAGS
 import com.v2ray.ang.AppConfig.TAG_PROXY
 import com.v2ray.ang.R
+import com.v2ray.ang.core.RoutingDomainInput
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.extension.nullIfBlank
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.mobile.compose.FormDropdownField
 import com.v2ray.ang.ui.mobile.compose.FormTextField
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsSpacer
-import com.v2ray.ang.ui.mobile.compose.ServerSelectListDialog
+import com.v2ray.ang.ui.mobile.compose.OutboundPickerField
 import com.v2ray.ang.ui.mobile.compose.SettingsSwitchItem
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.vm.RoutingEditViewModel
@@ -58,10 +56,14 @@ import kotlinx.coroutines.launch
 
 private val ROUTING_NETWORK_OPTIONS = listOf("tcp", "udp", "tcp,udp")
 
-internal fun resolveRoutingDomains(text: String, original: List<String>?): List<String>? {
+internal fun resolveRoutingDomains(
+    text: String,
+    original: List<String>?,
+    matchType: RoutingDomainInput.MatchType = RoutingDomainInput.MatchType.SUFFIX,
+): List<String>? {
     // Do not parse the display string again: a saved regexp can contain commas.
     if (text == original?.joinToString(",").orEmpty()) return original
-    return text.split(',').map(String::trim).filter(String::isNotEmpty).takeIf { it.isNotEmpty() }
+    return RoutingDomainInput.normalize(text, matchType, original.orEmpty())
 }
 
 class RoutingEditActivity : BaseComponentActivity() {
@@ -70,7 +72,7 @@ class RoutingEditActivity : BaseComponentActivity() {
     private val position by lazy { intent.getIntExtra("position", -1) }
 
     private var initial: RulesetItem? = null
-    private lateinit var outboundSuggestions: List<String>
+    private lateinit var outboundSnapshot: OutboundSnapshot
     private var canUseProcess: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +80,7 @@ class RoutingEditActivity : BaseComponentActivity() {
         observeViewModel()
 
         initial = viewModel.getRoutingRuleset(position)
-        outboundSuggestions = viewModel.getOutboundSuggestions()
+        outboundSnapshot = OutboundCatalog.snapshot()
         canUseProcess = viewModel.canUseProcessRouting()
     }
 
@@ -102,7 +104,7 @@ class RoutingEditActivity : BaseComponentActivity() {
         RoutingEditScreen(
             position = position,
             initial = initial,
-            outboundSuggestions = outboundSuggestions,
+            outboundSnapshot = outboundSnapshot,
             canUseProcess = canUseProcess,
             onBackClick = { finish() },
             onSave = { ruleset -> viewModel.saveRuleset(position, ruleset) },
@@ -115,7 +117,7 @@ class RoutingEditActivity : BaseComponentActivity() {
 fun RoutingEditScreen(
     position: Int,
     initial: RulesetItem?,
-    outboundSuggestions: List<String>,
+    outboundSnapshot: OutboundSnapshot,
     canUseProcess: Boolean,
     onBackClick: () -> Unit,
     onSave: (RulesetItem) -> Unit,
@@ -135,11 +137,21 @@ fun RoutingEditScreen(
     var network by rememberSaveable { mutableStateOf(initial?.network ?: "") }
     var port by rememberSaveable { mutableStateOf(initial?.port ?: "") }
     var outboundTag by rememberSaveable {
-        mutableStateOf(initial?.outboundTag ?: BUILTIN_OUTBOUND_TAGS.first())
+        mutableStateOf(initial?.outboundTag?.takeIf { it.isNotBlank() } ?: TAG_PROXY)
+    }
+    var domainMatchMode by rememberSaveable {
+        mutableStateOf(RoutingDomainInput.MatchType.SUFFIX.name)
     }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
-    var showOutboundDialog by rememberSaveable { mutableStateOf(false) }
     val selectedNetwork = network.ifBlank { "tcp,udp" }
+    val domainSuffixLabel = stringResource(R.string.routing_settings_domain_suffix)
+    val domainExactLabel = stringResource(R.string.routing_settings_domain_exact)
+    val domainMatchOptions = listOf(domainSuffixLabel, domainExactLabel)
+    val domainMatchValue = if (domainMatchMode == RoutingDomainInput.MatchType.EXACT.name) {
+        domainExactLabel
+    } else {
+        domainSuffixLabel
+    }
 
     val processPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -155,7 +167,12 @@ fun RoutingEditScreen(
         rulesetItem.apply {
             this.remarks = remarks
             this.locked = locked
-            this.domain = resolveRoutingDomains(domain, initial?.domain)
+            val matchType = if (domainMatchMode == RoutingDomainInput.MatchType.EXACT.name) {
+                RoutingDomainInput.MatchType.EXACT
+            } else {
+                RoutingDomainInput.MatchType.SUFFIX
+            }
+            this.domain = resolveRoutingDomains(domain, initial?.domain, matchType)
             this.ip = ip.nullIfBlank()
                 ?.split(",")
                 ?.map { it.trim() }
@@ -179,6 +196,7 @@ fun RoutingEditScreen(
     }
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
@@ -238,9 +256,21 @@ fun RoutingEditScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            FormDropdownField(
+                label = stringResource(R.string.routing_settings_domain_match_type),
+                value = domainMatchValue,
+                options = domainMatchOptions,
+                onValueChange = { selected ->
+                    domainMatchMode = if (selected == domainExactLabel) {
+                        RoutingDomainInput.MatchType.EXACT.name
+                    } else {
+                        RoutingDomainInput.MatchType.SUFFIX.name
+                    }
+                }
+            )
             FormTextField(
-                label = stringResource(R.string.routing_settings_domain),
-                placeholder = stringResource(R.string.routing_settings_comma_tip),
+                label = stringResource(R.string.routing_settings_domain_input),
+                placeholder = stringResource(R.string.routing_settings_domain_hint),
                 value = domain,
                 onValueChange = { domain = it }
             )
@@ -300,30 +330,13 @@ fun RoutingEditScreen(
                 options = ROUTING_NETWORK_OPTIONS,
                 onValueChange = { network = it }
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FormDropdownField(
-                    label = stringResource(R.string.routing_settings_outbound_tag),
-                    placeholder = stringResource(
-                        R.string.routing_settings_outbound_tag_hint,
-                        stringResource(R.string.server_lab_remarks)
-                    ),
-                    value = outboundTag,
-                    options = BUILTIN_OUTBOUND_TAGS.toList(),
-                    onValueChange = { outboundTag = it },
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = { showOutboundDialog = true }) {
-                    Icon(
-                        painterResource(R.drawable.ic_search_24dp),
-                        contentDescription = stringResource(R.string.title_file_chooser)
-                    )
-                }
-            }
+            OutboundPickerField(
+                label = stringResource(R.string.routing_settings_rule_outbound),
+                selectedTag = outboundTag,
+                snapshot = outboundSnapshot,
+                onSelected = { outboundTag = it },
+                supportingText = stringResource(R.string.routing_settings_rule_outbound_help)
+            )
             Spacer(modifier = Modifier.height(36.dp))
             NavigationBarsSpacer()
         }
@@ -334,18 +347,6 @@ fun RoutingEditScreen(
                 itemName = initial?.remarks.orEmpty(),
                 onConfirm = onDelete,
                 onDismiss = { showDeleteConfirm = false }
-            )
-        }
-        if (showOutboundDialog) {
-            ServerSelectListDialog(
-                title = stringResource(R.string.routing_settings_outbound_tag),
-                options = outboundSuggestions,
-                selectedOption = outboundTag,
-                onSelected = {
-                    outboundTag = it
-                    showOutboundDialog = false
-                },
-                onDismiss = { showOutboundDialog = false }
             )
         }
     }

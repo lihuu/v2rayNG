@@ -1,0 +1,1 @@
+{"version":1,"mtu":1500,"rules":[{"cidr":"192.0.2.0/24","network":"tcp","action":"direct"}],"default":"reject"}

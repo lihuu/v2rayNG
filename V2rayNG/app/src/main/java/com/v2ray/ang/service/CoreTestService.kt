@@ -9,6 +9,7 @@ import androidx.core.app.NotificationCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.CoreNativeManager
+import com.v2ray.ang.core.supportsNodeDelayTest
 import com.v2ray.ang.dto.RealPingEvent
 import com.v2ray.ang.dto.RealPingResult
 import com.v2ray.ang.dto.TestServiceMessage
@@ -110,6 +111,15 @@ class CoreTestService : Service() {
     }
 
     private fun handleMeasureStart(message: TestServiceMessage, startId: Int, requestId: String) {
+        if (!supportsNodeDelayTest(CoreNativeManager.supportsLegacyRuntime, message.onlyTcp)) {
+            // Unsupported tests must not create failed results or delete otherwise valid nodes.
+            MessageHelper.sendMsg2UI(this, AppConfig.MSG_MEASURE_CONFIG_CANCEL, "", requestId)
+            if (activeWorkers.isEmpty()) {
+                NotificationHelper.stopForeground(this)
+                stopSelf(startId)
+            }
+            return
+        }
         LogUtil.i(AppConfig.TAG, "CoreTestService starting worker   subscription ${message.subscriptionId}")
 
         val guidsList = when {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +41,9 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.DeleteConfirmDialog
+import com.v2ray.ang.ui.mobile.compose.EmeraldSettingsCard
+import com.v2ray.ang.ui.mobile.compose.EmeraldSpacing
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.FormDropdownField
 import com.v2ray.ang.ui.mobile.compose.FormTextField
 import com.v2ray.ang.ui.mobile.compose.LocalEditorFocus
@@ -388,7 +392,7 @@ abstract class BaseServerActivity : BaseComponentActivity() {
     }
 
     protected fun validateBasicConfig(state: ServerUiState): Boolean {
-        return viewModel.validateBasicConfig(state)
+        return viewModel.validateBasicConfig(state, editGuid)
     }
 
     protected open fun validateProtocolConfig(config: ProfileItem): Boolean = true
@@ -420,7 +424,9 @@ abstract class BaseServerActivity : BaseComponentActivity() {
         var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
         val scrollState = rememberScrollState()
         val focus = rememberEditorFocus()
+        val em = LocalEmeraldPalette.current
         Scaffold(
+            containerColor = em.canvas,
             contentWindowInsets = WindowInsets(0),
             topBar = {
                 AppTopBar(
@@ -436,14 +442,16 @@ abstract class BaseServerActivity : BaseComponentActivity() {
                             IconButton(onClick = { showDeleteDialog = true }, modifier = focus.target()) {
                                 Icon(
                                     painterResource(R.drawable.ic_delete_24dp),
-                                    stringResource(R.string.acc_delete)
+                                    stringResource(R.string.acc_delete),
+                                    tint = em.dangerText,
                                 )
                             }
                         }
                         IconButton(onClick = onSaveClick, modifier = focus.target()) {
                             Icon(
                                 painterResource(R.drawable.ic_fab_check),
-                                stringResource(R.string.acc_save)
+                                stringResource(R.string.acc_save),
+                                tint = em.primaryText,
                             )
                         }
                     }
@@ -458,10 +466,19 @@ abstract class BaseServerActivity : BaseComponentActivity() {
                     .imePadding()
                     .verticalScroll(scrollState)
                     .verticalScrollbar(scrollState)
-                    .padding(bottom = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = EmeraldSpacing.lg, vertical = EmeraldSpacing.md)
+                    .padding(bottom = 28.dp),
             ) {
-                CompositionLocalProvider(LocalEditorFocus provides focus) { content() }
+                EmeraldSettingsCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = EmeraldSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CompositionLocalProvider(LocalEditorFocus provides focus) { content() }
+                    }
+                }
                 NavigationBarsSpacer()
             }
         }

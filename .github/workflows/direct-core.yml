@@ -1,0 +1,58 @@
+name: Build independent Direct Core APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: '30.0.16248370'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Initialize only HEV dependencies
+        run: git submodule update --init --recursive hev-socks5-tunnel
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: direct-core/engine/go.mod
+          cache-dependency-path: direct-core/engine/go.sum
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools'
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" || test -d "$ANDROID_HOME/ndk/$NDK_VERSION"
+      - name: Validate rule data
+        run: |
+          cd V2rayNG/app/src/directCoreTest/assets
+          sha256sum -c "$GITHUB_WORKSPACE/direct-core/rule-data.sha256"
+      - name: Test Go engine
+        working-directory: direct-core/engine
+        run: go test -race ./... && go vet ./...
+      - name: Build ARM64 independent core
+        run: |
+          mkdir -p "$RUNNER_TEMP/direct-aar"
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" ANDROID_JAR="$ANDROID_HOME/platforms/android-37.1/android.jar" OUTPUT_DIR="$RUNNER_TEMP/direct-aar" DIRECT_CORE_ABIS=arm64-v8a WITH_ENGINE=1 bash direct-core/package-android.sh
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Test and build independent APK
+        working-directory: V2rayNG
+        run: |
+          bash gradlew --no-daemon -PDIRECT_CORE_TEST_BUILD=true -PABI_FILTERS=arm64-v8a -PDIRECT_CORE_AAR="$RUNNER_TEMP/direct-aar/direct-engine.aar" testPlaystoreDebugUnitTest assemblePlaystoreDebug
+      - name: Confirm APK has no legacy runtime
+        run: |
+          for apk in V2rayNG/app/build/outputs/apk/playstore/debug/*.apk; do
+            python3 direct-core/checks/check-direct-only-apk.py "$apk" --abi arm64-v8a --assets V2rayNG/app/src/directCoreTest/assets
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: direct-core-arm64-debug
+          path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+          if-no-files-found: error

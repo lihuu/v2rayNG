@@ -93,6 +93,24 @@ object LauncherManager {
             error(context.getString(R.string.toast_config_file_invalid))
         }
 
+        if (DirectCoreTestSelection.isAvailable()) {
+            val hasRuleCandidate = DirectCoreRulesRepository().load().activationCandidate() != null
+            if (!DirectCoreTestSelection.isBlankRulesEnabled() && !hasRuleCandidate) {
+                LogUtil.e(
+                    AppConfig.TAG,
+                    "LauncherManager: independent test mode is not explicitly enabled"
+                )
+                error(context.getString(R.string.toast_config_file_invalid))
+            }
+            if (SettingsManager.isRootMode() || !SettingsManager.isVpnMode()) {
+                LogUtil.e(
+                    AppConfig.TAG,
+                    "LauncherManager: independent test package only supports VPN mode"
+                )
+                error(context.getString(R.string.toast_config_file_invalid))
+            }
+        }
+
         SettingsManager.refreshRuntimeSocksPort()
 
         if (config.insecure == true && config.pinnedCA256.isNullOrEmpty()) {

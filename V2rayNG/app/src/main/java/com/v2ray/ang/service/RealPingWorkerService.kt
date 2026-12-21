@@ -106,6 +106,7 @@ class RealPingWorkerService(
 
     private suspend fun startRealPing(guid: String): Long {
         val retFailure = -1L
+        if (!CoreNativeManager.supportsLegacyRuntime) return retFailure
 
         val config = MmkvManager.decodeServerConfig(guid) ?: return retFailure
         if (!config.configType.isComplexType()

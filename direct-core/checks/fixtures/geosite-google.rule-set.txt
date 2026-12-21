@@ -1,0 +1,5 @@
+DOMAIN-SUFFIX,google.com
+DOMAIN,signin.gstatic.com
+DOMAIN-SUFFIX,youtube.com
+DOMAIN-KEYWORD,adtracker
+DOMAIN-REGEX,^cdn[0-9]+[.]example[.]org$

@@ -9,9 +9,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.lifecycleScope
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.core.DirectCorePresetRules
+import com.v2ray.ang.core.DirectCoreTestSelection
+import com.v2ray.ang.core.WifiGuardButtonAction
+import com.v2ray.ang.core.WifiGuardPolicy
+import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.service.WifiGuardService
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.enums.PermissionType
@@ -47,6 +54,8 @@ import com.v2ray.ang.ui.mobile.server.ServerWireguardActivity
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.vm.MainViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 open class MainActivity : HelperBaseComponentActivity() {
 
@@ -58,9 +67,11 @@ open class MainActivity : HelperBaseComponentActivity() {
         if (text != null) mainViewModel.onAction(MainAction.ImportBatchConfig(text))
     }
 
+    private var forceWifiAfterPermission = false
+
     private val requestVpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            if (it.resultCode == RESULT_OK) startV2Ray()
+            if (it.resultCode == RESULT_OK) startV2Ray() else forceWifiAfterPermission = false
         }
 
     private val profileEditorLauncher =
@@ -93,6 +104,9 @@ open class MainActivity : HelperBaseComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mainViewModel.onAction(MainAction.Initialize)
+        if (DirectCoreTestSelection.isAvailable()) {
+            lifecycleScope.launch(Dispatchers.IO) { DirectCorePresetRules.ensureInitialized(applicationContext) }
+        }
 
         checkAndRequestPermission(PermissionType.POST_NOTIFICATIONS) {}
         handleRefreshIntent(intent)
@@ -109,6 +123,11 @@ open class MainActivity : HelperBaseComponentActivity() {
             intent.removeExtra(AppConfig.EXTRA_REFRESH_AFTER_IMPORT)
             mainViewModel.onAction(MainAction.RefreshGroups)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mainViewModel.refreshPolicyOverview()
     }
 
     @Composable
@@ -169,14 +188,19 @@ open class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun handleFabAction() {
-        if (mainViewModel.uiState.value.isRunning) {
-            LauncherManager.stopService(this)
-        } else {
-            requestServiceStart()
+        when (WifiGuardPolicy.buttonAction(
+            isRunning = mainViewModel.uiState.value.isRunning,
+            armed = WifiGuardService.isArmed(),
+            paused = WifiGuardService.uiState.value.pausedOnWifi,
+        )) {
+            WifiGuardButtonAction.STOP -> WifiGuardService.disarm(this, stopVpn = true)
+            WifiGuardButtonAction.FORCE_START -> requestServiceStart(forceWifi = true)
+            WifiGuardButtonAction.START -> requestServiceStart()
         }
     }
 
-    private fun requestServiceStart() {
+    private fun requestServiceStart(forceWifi: Boolean = false) {
+        forceWifiAfterPermission = forceWifi
         if (!SettingsManager.isVpnMode()) {
             startV2Ray()
             return
@@ -192,6 +216,8 @@ open class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun startV2Ray() {
+        val forceWifi = forceWifiAfterPermission
+        forceWifiAfterPermission = false
         if (mainViewModel.uiState.value.selectedGuid.isNullOrEmpty()) {
             toast(R.string.title_file_chooser)
             return
@@ -200,7 +226,13 @@ open class MainActivity : HelperBaseComponentActivity() {
         ) {
             checkAndRequestPermission(PermissionType.ACCESS_LOCAL_NETWORK) {}
         }
-        LauncherManager.startService(this)
+        if (forceWifi && WifiGuardService.isArmed()) {
+            WifiGuardService.forceRunOnWifi(this)
+        } else if (WifiGuardService.isConfiguredAndActive()) {
+            WifiGuardService.armAndEvaluate(this)
+        } else {
+            LauncherManager.startService(this)
+        }
     }
 
     private fun importManually(createConfigType: Int) {
@@ -220,7 +252,12 @@ open class MainActivity : HelperBaseComponentActivity() {
                 putExtra("createConfigType", createConfigType)
             }
         }.apply {
-            putExtra("subscriptionId", mainViewModel.uiState.value.selectedGroupId)
+            val selectedGroup = mainViewModel.uiState.value.selectedGroupId
+            val targetSub = if (selectedGroup.isNotBlank()) MmkvManager.decodeSubscription(selectedGroup) else null
+            // Keep manual nodes, proxy chains, and custom JSON out of remote-URL subscriptions
+            // so refreshing a subscription never wipes user-created entries.
+            val safeGroupId = if (targetSub != null && targetSub.url.isNotBlank()) "" else selectedGroup
+            putExtra("subscriptionId", safeGroupId)
         }
         profileEditorLauncher.launch(intent)
     }

@@ -32,6 +32,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
 import com.v2ray.ang.enums.Language
+import com.v2ray.ang.core.DirectCoreTestSelection
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.MmkvManager.rememberMmkvBool
@@ -40,7 +41,13 @@ import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
+import com.v2ray.ang.ui.mobile.compose.EmeraldSettingsCard
+import com.v2ray.ang.ui.mobile.compose.EmeraldCardDivider
+import com.v2ray.ang.ui.mobile.compose.PreferenceGroupHeader
+import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import com.v2ray.ang.ui.mobile.compose.CollapsiblePreferenceGroupHeader
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.NavigationBarsSpacer
 import com.v2ray.ang.ui.mobile.compose.SettingsEditItem
 import com.v2ray.ang.ui.mobile.compose.SettingsListItem
@@ -83,6 +90,7 @@ fun SettingsScreen(
     onModeHelpClicked: () -> Unit,
     onSystemVpnSettingsClicked: () -> Unit
 ) {
+    val independent = DirectCoreTestSelection.isAvailable()
     val scrollState = rememberScrollState()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val systemVpnSettingsAvailable by viewModel.systemVpnSettingsAvailable.collectAsStateWithLifecycle()
@@ -206,6 +214,7 @@ fun SettingsScreen(
     val modeValues = stringArrayResource(R.array.mode_value).toList()
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
@@ -221,6 +230,7 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .verticalScrollbar(scrollState)
                 .verticalScroll(scrollState)
+                .padding(top = 8.dp)
         ) {
             CollapsiblePreferenceGroupHeader(
                 title = stringResource(R.string.title_ui_settings),
@@ -228,7 +238,7 @@ fun SettingsScreen(
                 onExpandedChange = { uiSettingsExpanded = it }
             )
             if (uiSettingsExpanded) {
-                SettingsSwitchItem(
+                if (!independent) SettingsSwitchItem(
                     title = stringResource(R.string.title_pref_speed_enabled),
                     summary = stringResource(R.string.summary_pref_speed_enabled),
                     checked = speedEnabled,
@@ -290,6 +300,28 @@ fun SettingsScreen(
                 )
             }
 
+            if (independent) {
+                PreferenceGroupHeader("VPN")
+                EmeraldSettingsCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    SettingsSwitchItem(
+                        title = "预置规则绕过局域网",
+                        summary = "关闭后局域网也由内核分流；FakeIP 始终经过 VPN",
+                        checked = vpnBypassLan != "2",
+                        onCheckedChange = { vpnBypassLan = if (it) "1" else "2" }
+                    )
+                    EmeraldCardDivider()
+                    Text("FakeIP、嗅探、分片、DNS 与 MTU 在分流策略配置中调整", modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium, color = LocalEmeraldPalette.current.textSecondary)
+                    if (systemVpnSettingsAvailable) {
+                        EmeraldCardDivider()
+                        SettingsMenuItem(
+                            title = stringResource(R.string.title_system_vpn_settings),
+                            subtitle = stringResource(R.string.summary_system_vpn_settings),
+                            onClick = onSystemVpnSettingsClicked
+                        )
+                    }
+                }
+            } else {
             CollapsiblePreferenceGroupHeader(
                 title = stringResource(R.string.title_vpn_settings),
                 expanded = vpnSettingsExpanded,
@@ -738,6 +770,7 @@ fun SettingsScreen(
                 )
             }
 
+            }
             Spacer(modifier = Modifier.height(24.dp))
             NavigationBarsSpacer()
         }

@@ -1,0 +1,1 @@
+{"version":1,"mtu":9000,"rules":[{"cidr":"2001:db8::/32","network":"udp","action":"direct"},{"cidr":"198.51.100.0/24","network":"any","action":"reject"}],"default":"reject"}

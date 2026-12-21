@@ -28,6 +28,10 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="PackageVisibilityPolicy,QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -177,6 +181,19 @@
             android:windowSoftInputMode="stateUnchanged|adjustResize"
             android:exported="false" />
         <activity
+            android:name=".ui.mobile.GeneratedXrayConfigActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.mobile.WifiGuardActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.mobile.RuleSubscriptionActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.mobile.RuleSubscriptionEditActivity"
+            android:windowSoftInputMode="stateUnchanged|adjustResize"
+            android:exported="false" />
+        <activity
             android:name=".ui.tv.routing.TvRoutingSettingActivity"
             android:exported="false" />
         <activity
@@ -278,6 +295,16 @@
         <activity
             android:name=".ui.tv.about.TvTranslatorsActivity"
             android:exported="false" />
+
+        <service
+            android:name=".service.WifiGuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:label="@string/app_name">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="wifi_guard" />
+        </service>
 
         <service
             android:name=".service.CoreVpnService"

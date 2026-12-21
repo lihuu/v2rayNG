@@ -8,6 +8,7 @@ import go.Seq
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import libv2ray.ProcessFinder
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Provides initialization protection and unified API for V2Ray core operations.
  */
 object CoreNativeManager {
+    const val supportsLegacyRuntime = true
     private val initialized = AtomicBoolean(false)
 
     /**
@@ -89,12 +91,33 @@ object CoreNativeManager {
      * @param handler The callback handler for core events
      * @return A new CoreController instance
      */
-    fun newCoreController(handler: CoreCallbackHandler): CoreController {
+    internal fun newCoreController(handler: LegacyCoreCallback): LegacyCoreController {
+        val bridge = object : CoreCallbackHandler {
+            override fun startup() = handler.startup()
+            override fun shutdown() = handler.shutdown()
+            override fun onEmitStatus(status: Long, message: String?) = handler.onEmitStatus(status, message)
+        }
         return try {
-            Libv2ray.newCoreController(handler)
+            LegacyController(Libv2ray.newCoreController(bridge))
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to create core controller", e)
             throw e
+        }
+    }
+
+    fun fetchTlsCertSha256(request: String): String? = Libv2ray.fetchTlsCertSha256(request)
+    fun fetchQuicCertSha256(request: String): String? = Libv2ray.fetchQuicCertSha256(request)
+
+    private class LegacyController(private val delegate: CoreController) : LegacyCoreController {
+        override val isRunning: Boolean get() = delegate.isRunning
+        override fun startLoop(config: String, tunFd: Int) = delegate.startLoop(config, tunFd)
+        override fun stopLoop() = delegate.stopLoop()
+        override fun measureDelay(url: String) = delegate.measureDelay(url)
+        override fun queryAllOutboundTrafficStats() = delegate.queryAllOutboundTrafficStats()
+        override fun registerProcessFinder(finder: LegacyProcessFinder) {
+            delegate.registerProcessFinder(ProcessFinder { network, srcIP, srcPort, destIP, destPort ->
+                finder.findProcessByConnection(network, srcIP, srcPort, destIP, destPort)
+            })
         }
     }
 }
