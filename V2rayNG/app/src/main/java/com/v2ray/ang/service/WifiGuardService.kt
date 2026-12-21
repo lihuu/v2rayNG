@@ -63,6 +63,7 @@ class WifiGuardService : Service() {
         const val ACTION_ARM = "com.v2ray.ang.action.WIFI_GUARD_ARM"
         const val ACTION_REEVALUATE = "com.v2ray.ang.action.WIFI_GUARD_REEVALUATE"
         const val ACTION_DISARM = "com.v2ray.ang.action.WIFI_GUARD_DISARM"
+        const val ACTION_FORCE_RUN = "com.v2ray.ang.action.WIFI_GUARD_FORCE_RUN"
 
         private val _uiState = MutableStateFlow(WifiGuardUiState())
         val uiState: StateFlow<WifiGuardUiState> = _uiState.asStateFlow()
@@ -134,6 +135,12 @@ class WifiGuardService : Service() {
             ContextCompat.startForegroundService(context, intent)
         }
 
+        fun forceRunOnWifi(context: Context) {
+            if (!isArmed()) return
+            val intent = Intent(context, WifiGuardService::class.java).setAction(ACTION_FORCE_RUN)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
         fun reevaluateIfArmed(context: Context) {
             if (!isArmed()) return
             if (!isEnabled()) {
@@ -164,34 +171,37 @@ class WifiGuardService : Service() {
     private var lastAppliedDecision: WifiGuardDecision? = null
     private var observedWifiConnected: Boolean = false
     private var observedSsid: String? = null
+    private var observedWifiNetwork: Network? = null
+    // Session-local exception, never a persisted setting or a rule edit.
+    private var manualOverrideSsid: String? = null
 
     private val wifiCallback: ConnectivityManager.NetworkCallback by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
                 override fun onAvailable(network: Network) {
-                    handleWifiSnapshot(connected = true, info = null)
+                    handleWifiSnapshot(network, connected = true, info = null)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    handleWifiSnapshot(connected = true, info = caps.transportInfo as? WifiInfo)
+                    handleWifiSnapshot(network, connected = true, info = caps.transportInfo as? WifiInfo)
                 }
 
                 override fun onLost(network: Network) {
-                    handleWifiSnapshot(connected = false, info = null)
+                    handleWifiSnapshot(network, connected = false, info = null)
                 }
             }
         } else {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    handleWifiSnapshot(connected = true, info = null)
+                    handleWifiSnapshot(network, connected = true, info = null)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    handleWifiSnapshot(connected = true, info = null)
+                    handleWifiSnapshot(network, connected = true, info = null)
                 }
 
                 override fun onLost(network: Network) {
-                    handleWifiSnapshot(connected = false, info = null)
+                    handleWifiSnapshot(network, connected = false, info = null)
                 }
             }
         }
@@ -225,6 +235,11 @@ class WifiGuardService : Service() {
         val (wifiConnected, ssid) = readCurrentWifiSsid(this)
         observedWifiConnected = wifiConnected
         observedSsid = ssid
+        manualOverrideSsid = WifiGuardPolicy.retainOverride(manualOverrideSsid, wifiConnected, ssid)
+        if (intent?.action == ACTION_ARM) manualOverrideSsid = null
+        if (intent?.action == ACTION_FORCE_RUN && wifiConnected && ssid in getConfiguredSsids()) {
+            manualOverrideSsid = ssid
+        }
         applyDecision(immediate = true)
         return START_STICKY
     }
@@ -236,15 +251,24 @@ class WifiGuardService : Service() {
         super.onDestroy()
     }
 
-    private fun handleWifiSnapshot(connected: Boolean, info: WifiInfo?) {
-        observedWifiConnected = connected
-        if (!connected) {
-            observedSsid = null
-        } else {
-            val fromCallback = WifiGuardPolicy.normalizeSsid(info?.ssid)
-            observedSsid = fromCallback ?: readCurrentWifiSsid(this).second
+    private fun handleWifiSnapshot(network: Network, connected: Boolean, info: WifiInfo?) {
+        // Keep callbacks and manual actions serialized on the guard's main scope.
+        scope.launch {
+            if (!connected && observedWifiNetwork != null && observedWifiNetwork != network) {
+                return@launch
+            }
+            if (observedWifiNetwork != null && observedWifiNetwork != network) manualOverrideSsid = null
+            observedWifiNetwork = if (connected) network else null
+            observedWifiConnected = connected
+            if (!connected) {
+                observedSsid = null
+            } else {
+                val fromCallback = WifiGuardPolicy.normalizeSsid(info?.ssid)
+                observedSsid = fromCallback ?: readCurrentWifiSsid(this@WifiGuardService).second
+            }
+            manualOverrideSsid = WifiGuardPolicy.retainOverride(manualOverrideSsid, connected, observedSsid)
+            applyDecision(immediate = false)
         }
-        applyDecision(immediate = false)
     }
 
     private fun applyDecision(immediate: Boolean) {
@@ -258,6 +282,7 @@ class WifiGuardService : Service() {
                 configuredSsids = ssids,
                 isWifiConnected = observedWifiConnected,
                 currentSsid = observedSsid,
+                manualOverrideSsid = manualOverrideSsid,
             )
             val missingPerm = observedWifiConnected && observedSsid == null && !hasFineLocationPermission(this@WifiGuardService)
             _uiState.value = WifiGuardUiState(
@@ -284,8 +309,14 @@ class WifiGuardService : Service() {
                         val canStartVpn = !SettingsManager.isVpnMode() || VpnService.prepare(this@WifiGuardService) == null
                         if (canStartVpn && !MmkvManager.getSelectServer().isNullOrEmpty()) {
                             LogUtil.i(AppConfig.TAG, "WifiGuard: Starting/resuming proxy")
-                            LauncherManager.startService(this@WifiGuardService)
-                            lastAppliedDecision = decision
+                            if (LauncherManager.startServiceFromToggle(this@WifiGuardService)) {
+                                lastAppliedDecision = decision
+                            } else if (manualOverrideSsid != null) {
+                                // A rejected start must not turn a paused guard into a fake connected state.
+                                manualOverrideSsid = null
+                                applyDecision(immediate = true)
+                                return@launch
+                            }
                         } else {
                             LogUtil.w(AppConfig.TAG, "WifiGuard: Cannot auto-start VPN (permission revoked or no server)")
                         }

@@ -193,6 +193,62 @@ func (e *Engine) matchDomainDecision(name, network string, port int, anyLimit bo
 	return e.fallbackDecision()
 }
 
+// dnsUnconditionalDirect permits a real DNS answer only if a connection's
+// domain identity is not required to select a different action. An earlier
+// domain-specific port/protocol exception still requires FakeIP. Generic
+// rejecting restrictions (e.g. UDP/443) can be evaluated from IP traffic
+// without the DNS name; generic proxy exceptions cannot be assumed direct.
+func (e *Engine) dnsUnconditionalDirect(name string) bool {
+	dec := e.matchDomainDecision(name, "", 0, false)
+	if dec.dest.kind != actionDirect {
+		return false
+	}
+	for _, r := range e.genericRules {
+		if r.order >= dec.order {
+			break
+		}
+		if r.dest.kind == actionProxy {
+			return false
+		}
+	}
+	conflict := func(list []orderedRule) bool {
+		for _, r := range list {
+			if r.order >= dec.order {
+				break
+			}
+			if r.dest.kind != actionDirect {
+				return true
+			}
+		}
+		return false
+	}
+	if conflict(e.domainExact[name]) {
+		return false
+	}
+	for suffix := name; suffix != ""; {
+		if conflict(e.domainSuffix[suffix]) {
+			return false
+		}
+		i := strings.IndexByte(suffix, '.')
+		if i < 0 {
+			break
+		}
+		suffix = suffix[i+1:]
+	}
+	for _, r := range e.domainOther {
+		if r.order >= dec.order {
+			break
+		}
+		if r.dest.kind == actionDirect {
+			continue
+		}
+		if (r.re != nil && r.re.MatchString(name)) || (r.keyword && strings.Contains(name, r.value)) {
+			return false
+		}
+	}
+	return true
+}
+
 // matchDomainPotential reports the earliest domain-matching rule regardless of
 // its port/network condition. It is used only by conservative DNS rejection so
 // an earlier conditional rule cannot be hidden by a later unconditional reject.

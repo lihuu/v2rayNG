@@ -154,3 +154,31 @@ func isFakeAddr(addr netip.Addr) bool {
 	_, ok := fakeSlotFromAddr(addr)
 	return ok
 }
+
+// FakeIPHandOver retains only the in-memory synthetic address map across a
+// controlled network change; the old engine, connections and resolver are closed.
+// Ordinary stop/start never supplies this object.
+type FakeIPHandOver struct {
+	pool *fakePool
+	// The DNS resolver is rebuilt, but valid per-address routing hints must
+	// survive the same session's handover while a client caches real answers.
+	directHints *realIPAssociations
+}
+
+func (e *Engine) CaptureFakeIPHandover() FakeIPHandOver {
+	if !e.fakeIPEnabled {
+		return FakeIPHandOver{}
+	}
+	return FakeIPHandOver{pool: e.fake, directHints: e.realAssociations}
+}
+
+// AdoptFakeIPHandover must run before the new engine starts serving. Reuse only
+// matching FakeIP mode and TTL. Existing domains are routed by the NEW engine.
+func (e *Engine) AdoptFakeIPHandover(state FakeIPHandOver) {
+	if e.fakeIPEnabled && state.pool != nil && e.ttl == state.pool.ttl {
+		e.fake = state.pool
+		if state.directHints != nil {
+			e.realAssociations = state.directHints
+		}
+	}
+}

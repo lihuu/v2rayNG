@@ -197,6 +197,17 @@ func (b *Bridge) Stop() {
 	<-s.done
 }
 
+// ActiveEngine returns the current engine for an explicitly synchronized
+// handover. The caller may capture only state whose owner is safe after Close.
+func (b *Bridge) ActiveEngine() RouteEngine {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active == nil {
+		return nil
+	}
+	return b.active.engine
+}
+
 // Running reports whether a session is currently active.
 func (b *Bridge) Running() bool {
 	b.mu.Lock()

@@ -12,6 +12,8 @@ import androidx.compose.runtime.Composable
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.core.WifiGuardButtonAction
+import com.v2ray.ang.core.WifiGuardPolicy
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.service.WifiGuardService
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -60,9 +62,11 @@ open class MainActivity : HelperBaseComponentActivity() {
         if (text != null) mainViewModel.onAction(MainAction.ImportBatchConfig(text))
     }
 
+    private var forceWifiAfterPermission = false
+
     private val requestVpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            if (it.resultCode == RESULT_OK) startV2Ray()
+            if (it.resultCode == RESULT_OK) startV2Ray() else forceWifiAfterPermission = false
         }
 
     private val profileEditorLauncher =
@@ -176,14 +180,19 @@ open class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun handleFabAction() {
-        if (mainViewModel.uiState.value.isRunning || WifiGuardService.isArmed()) {
-            WifiGuardService.disarm(this, stopVpn = true)
-        } else {
-            requestServiceStart()
+        when (WifiGuardPolicy.buttonAction(
+            isRunning = mainViewModel.uiState.value.isRunning,
+            armed = WifiGuardService.isArmed(),
+            paused = WifiGuardService.uiState.value.pausedOnWifi,
+        )) {
+            WifiGuardButtonAction.STOP -> WifiGuardService.disarm(this, stopVpn = true)
+            WifiGuardButtonAction.FORCE_START -> requestServiceStart(forceWifi = true)
+            WifiGuardButtonAction.START -> requestServiceStart()
         }
     }
 
-    private fun requestServiceStart() {
+    private fun requestServiceStart(forceWifi: Boolean = false) {
+        forceWifiAfterPermission = forceWifi
         if (!SettingsManager.isVpnMode()) {
             startV2Ray()
             return
@@ -199,6 +208,8 @@ open class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun startV2Ray() {
+        val forceWifi = forceWifiAfterPermission
+        forceWifiAfterPermission = false
         if (mainViewModel.uiState.value.selectedGuid.isNullOrEmpty()) {
             toast(R.string.title_file_chooser)
             return
@@ -207,7 +218,9 @@ open class MainActivity : HelperBaseComponentActivity() {
         ) {
             checkAndRequestPermission(PermissionType.ACCESS_LOCAL_NETWORK) {}
         }
-        if (WifiGuardService.isConfiguredAndActive()) {
+        if (forceWifi && WifiGuardService.isArmed()) {
+            WifiGuardService.forceRunOnWifi(this)
+        } else if (WifiGuardService.isConfiguredAndActive()) {
             WifiGuardService.armAndEvaluate(this)
         } else {
             LauncherManager.startService(this)

@@ -12,6 +12,7 @@
 
 typedef int (*EngineStart) (int, const char *, char *, int);
 typedef void (*EngineStop) (void);
+typedef int (*EnginePrepareReload) (int);
 typedef void (*EngineSetDiagnostics) (int);
 typedef int (*EngineGetDiagnostics) (char *, int);
 typedef int (*EnginePreflight) (const char *, char *, int);
@@ -23,6 +24,7 @@ typedef int (*EngineExplain) (const char *, const char *, const char *, int,
 static int control = -1;
 static EngineStart engine_start;
 static EngineStop engine_stop;
+static EnginePrepareReload engine_prepare_reload;
 static EngineSetDiagnostics engine_set_diagnostics;
 static EngineGetDiagnostics engine_get_diagnostics;
 static EnginePreflight engine_preflight;
@@ -52,6 +54,8 @@ load_engine (void)
         engine_start = (EngineStart)dlsym (library_handle, "DCEStart");
     if (!engine_stop)
         engine_stop = (EngineStop)dlsym (library_handle, "DCEStop");
+    if (!engine_prepare_reload)
+        engine_prepare_reload = (EnginePrepareReload)dlsym (library_handle, "DCEPrepareReload");
     if (!engine_set_diagnostics)
         engine_set_diagnostics = (EngineSetDiagnostics)dlsym (
             library_handle, "DCESetDiagnosticsEnabled");
@@ -113,6 +117,14 @@ direct_relay_end (void)
     close (control);
     control = -1;
     engine_stop ();
+}
+
+int
+direct_relay_prepare_reload (int enabled)
+{
+    if (load_engine () || !engine_prepare_reload)
+        return -1;
+    return engine_prepare_reload (enabled);
 }
 
 int

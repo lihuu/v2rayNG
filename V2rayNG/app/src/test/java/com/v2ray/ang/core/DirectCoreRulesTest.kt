@@ -198,6 +198,52 @@ class DirectCoreRulesTest {
     }
 
     @Test
+    fun regressionRestoredOptionsSurviveProcessRestartAndReactivation() {
+        val profiles = mapOf("guid-a" to profile(), "guid-b" to profile())
+        val repo = FakeRepository(linkedMapOf(
+            "guid-a" to record("guid-a", profiles.getValue("guid-a")),
+            "guid-b" to record("guid-b", profiles.getValue("guid-b")),
+        ))
+        for (bits in 0 until 16) {
+            val restored = snapshotA(version = 13L).copy(
+                fakeIP = bits and 1 != 0,
+                sniffing = bits and 2 != 0,
+                fragment = bits and 4 != 0,
+                mux = bits and 8 != 0,
+            )
+            val previous = restored.copy(version = 12L, fakeIP = !restored.fakeIP)
+            val persistence = MemoryPersistence()
+            persistence.editor = DirectCoreRulesCodec.decodeEditor(
+                DirectCoreRulesCodec.encodeEditor(DirectCoreEditorSnapshot(14L, restored, restored))
+            )
+            persistence.activation = DirectCoreRulesCodec.decodeActivation(
+                DirectCoreRulesCodec.encodeActivation(DirectCoreActivationSnapshot(previous, null))
+            )
+            val first = DirectCoreRulesRepository(persistence)
+            assertEquals(restored, first.load().activationCandidate(), "pending bits=$bits")
+            assertTrue(first.recordActivationSuccess(restored))
+            assertTrue(first.recordStopped())
+            persistence.editor = DirectCoreRulesCodec.decodeEditor(
+                DirectCoreRulesCodec.encodeEditor(persistence.editor!!)
+            )
+            persistence.activation = DirectCoreRulesCodec.decodeActivation(
+                DirectCoreRulesCodec.encodeActivation(persistence.activation!!)
+            )
+            val restart = DirectCoreRulesRepository(persistence).load()
+            assertNull(restart.pending, "pending should clear")
+            assertNull(restart.activeVersion, "stopped should not be marked active")
+            val candidate = restart.activationCandidate()!!
+            assertEquals(restored, candidate, "restored bits=$bits")
+            val (preflight, error) = DirectCoreRuleEngine.buildPreflightConfig(candidate, repo)
+            assertNull(error)
+            val active = DirectCoreRuleEngine.buildActivationConfig(candidate, profiles, null)
+            assertTrue(active is DirectCoreProfileMapper.Result.Success)
+            assertEquals(JsonParser.parseString(preflight!!),
+                JsonParser.parseString((active as DirectCoreProfileMapper.Result.Success).json))
+        }
+    }
+
+    @Test
     fun buildsGroupsOutboundsAndPreservesRuleTextForTwoNodes() {
         val profiles = mapOf(
             "guid-a" to profile("A节点", "192.0.2.5"),

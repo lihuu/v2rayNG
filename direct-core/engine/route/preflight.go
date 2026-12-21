@@ -294,7 +294,7 @@ func (e *Engine) decideConnection(network, host string, port int) (connectionDec
 		}
 		d := e.matchIPDecision(addr, network, port)
 		dialHost := addr.String()
-		if !e.fakeIPEnabled && e.realAssociations != nil {
+		if e.realAssociations != nil {
 			if name, ok := e.realAssociations.lookup(addr); ok {
 				domain := e.matchDomainDecision(name, network, port, false)
 				// A real DNS response remains a genuine IP. Only when the
@@ -307,6 +307,9 @@ func (e *Engine) decideConnection(network, host string, port int) (connectionDec
 						dialHost = name
 					}
 				}
+			} else if shared, ok := e.realAssociations.lookupSharedDirect(addr); ok && e.fakeIPEnabled && shared.order < d.order {
+				// No invented hostname. Only all-DIRECT observations can beat a later IP rule.
+				d = shared
 			}
 		}
 		dec.dest, dec.source, dec.matched = d.dest, d.source, d.matched

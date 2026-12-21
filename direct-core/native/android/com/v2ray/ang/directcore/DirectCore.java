@@ -31,6 +31,8 @@ public final class DirectCore {
 
     private static native boolean nativeStop();
 
+    private static native boolean nativePrepareReload(boolean enabled);
+
     private static native boolean nativeIsRunning();
 
     private static native long[] nativeGetStats();
@@ -77,6 +79,11 @@ public final class DirectCore {
     /** Stops and joins the tunnel worker; the caller still owns tunFd. */
     public static boolean stop() {
         return nativeStop();
+    }
+
+    /** Brackets a controlled network reload; ordinary stop does not retain DNS state. */
+    public static boolean prepareReload(boolean enabled) {
+        return nativePrepareReload(enabled);
     }
 
     public static boolean isRunning() {

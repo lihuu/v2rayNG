@@ -179,6 +179,8 @@ internal interface DirectCoreRuntime {
 
     fun stop(): Boolean
 
+    fun prepareReload(enabled: Boolean): Boolean = true
+
     fun isRunning(): Boolean
 
     fun lastError(): String
@@ -220,6 +222,14 @@ internal object AndroidDirectCoreRuntime : DirectCoreRuntime {
             linkError = "direct-core native call failed"
             false
         }
+    }
+
+    override fun prepareReload(enabled: Boolean): Boolean = try {
+        DirectCore.prepareReload(enabled)
+    } catch (_: LinkageError) {
+        false
+    } catch (_: RuntimeException) {
+        false
     }
 
     override fun isRunning(): Boolean {
@@ -328,6 +338,10 @@ internal class DirectCoreBackendController(
         runtime.setDiagnosticsEnabled(false)
         active = false
         stopped && !stillRunning
+    }
+
+    fun prepareReload(enabled: Boolean): Boolean = synchronized(lock) {
+        try { runtime.prepareReload(enabled) } catch (_: Exception) { false } catch (_: LinkageError) { false }
     }
 
     fun isActive(): Boolean = synchronized(lock) { active }
@@ -444,16 +458,24 @@ internal class DirectCoreIndependentController(
             is DirectCoreProfileMapper.Result.Success -> built.json
             is DirectCoreProfileMapper.Result.Failure -> return DirectCoreStartResult.Failure(built.message)
         }
-        if (!backend.stop()) {
-            return DirectCoreStartResult.Failure("direct-core: stop failed during reload")
+        if (!backend.prepareReload(true)) {
+            return DirectCoreStartResult.Failure("direct-core: cannot preserve FakeIP during reload")
         }
-        backend.setDiagnosticsEnabled(diagnosticsEnabled)
-        val result = backend.start(json, tunFd)
-        if (result is DirectCoreStartResult.Failure) {
-            activeSnapshot = null
-            return result
+        try {
+            if (!backend.stop()) {
+                return DirectCoreStartResult.Failure("direct-core: stop failed during reload")
+            }
+            backend.setDiagnosticsEnabled(diagnosticsEnabled)
+            val result = backend.start(json, tunFd)
+            if (result is DirectCoreStartResult.Failure) {
+                activeSnapshot = null
+                return result
+            }
+            DirectCoreStartResult.Success()
+        } finally {
+            // A failed stop/start must never leave a handover for a later manual session.
+            backend.prepareReload(false)
         }
-        DirectCoreStartResult.Success()
     }
 
     fun stop(): Boolean = synchronized(lock) {

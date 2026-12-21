@@ -22,6 +22,9 @@ type realIPAssociation struct {
 	name      string
 	expires   time.Time
 	ambiguous bool
+	// Only set for real answers proven unconditionally DIRECT in hybrid mode.
+	// Multiple direct names use the latest (most conservative) rule order.
+	direct *matchDecision
 }
 
 type realIPAssociations struct {
@@ -37,7 +40,7 @@ func newRealIPAssociations(now func() time.Time) *realIPAssociations {
 	return &realIPAssociations{now: now, entries: make(map[netip.Addr]realIPAssociation)}
 }
 
-func (c *realIPAssociations) record(addr netip.Addr, name string, ttl time.Duration) {
+func (c *realIPAssociations) record(addr netip.Addr, name string, ttl time.Duration, direct ...matchDecision) {
 	if c == nil || ttl < 0 || !addr.IsValid() || name == "" {
 		return
 	}
@@ -46,10 +49,20 @@ func (c *realIPAssociations) record(addr netip.Addr, name string, ttl time.Durat
 	defer c.mu.Unlock()
 	now := c.now()
 	expires := now.Add(ttl)
+	var hint *matchDecision
+	if len(direct) == 1 && direct[0].dest.kind == actionDirect {
+		v := direct[0]
+		hint = &v
+	}
 	entry, ok := c.entries[addr]
 	if ok && now.Before(entry.expires) {
 		if entry.name != name {
 			entry.ambiguous = true
+		}
+		if entry.direct == nil || hint == nil {
+			entry.direct = nil
+		} else if hint.order > entry.direct.order {
+			entry.direct = hint
 		}
 		if expires.After(entry.expires) {
 			entry.expires = expires
@@ -70,7 +83,7 @@ func (c *realIPAssociations) record(addr netip.Addr, name string, ttl time.Durat
 			return
 		}
 	}
-	c.entries[addr] = realIPAssociation{name: name, expires: expires}
+	c.entries[addr] = realIPAssociation{name: name, expires: expires, direct: hint}
 }
 
 func (c *realIPAssociations) lookup(addr netip.Addr) (string, bool) {
@@ -92,6 +105,21 @@ func (c *realIPAssociations) lookup(addr netip.Addr) (string, bool) {
 		return "", false
 	}
 	return entry.name, true
+}
+
+// lookupSharedDirect returns a route hint, never an arbitrary hostname, only
+// when every observed alias of this real address is unconditionally DIRECT.
+func (c *realIPAssociations) lookupSharedDirect(addr netip.Addr) (matchDecision, bool) {
+	if c == nil {
+		return matchDecision{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[addr.Unmap()]
+	if !ok || !entry.ambiguous || entry.direct == nil || !c.now().Before(entry.expires) {
+		return matchDecision{}, false
+	}
+	return *entry.direct, true
 }
 
 type realDNSExchange func(context.Context, []byte) ([]byte, error)
@@ -117,6 +145,9 @@ func (e *Engine) realDNSAnswer(ctx context.Context, msg dnsmessage.Message, name
 		}
 	default:
 		return nil, errors.New("route: unsupported DNS destination")
+	}
+	if e.fakeIPEnabled && dest.kind == actionDirect && e.dnsUnconditionalDirect(name) {
+		return resolveRealDNS(ctx, msg, name, e.ttl, associations, exchange, e.matchDomainDecision(name, "", 0, false))
 	}
 	return resolveRealDNS(ctx, msg, name, e.ttl, associations, exchange)
 }
@@ -170,7 +201,7 @@ func (e *Engine) exchangeProxyDNS(ctx context.Context, dest destination, endpoin
 // Rebuild the response from validated answers instead of forwarding unrelated
 // upstream data or transient aliases. The client keeps its original ID and
 // question, while the randomized upstream ID is never exposed to the client.
-func resolveRealDNS(ctx context.Context, msg dnsmessage.Message, name string, maxTTL time.Duration, associations *realIPAssociations, exchange realDNSExchange) ([]byte, error) {
+func resolveRealDNS(ctx context.Context, msg dnsmessage.Message, name string, maxTTL time.Duration, associations *realIPAssociations, exchange realDNSExchange, direct ...matchDecision) ([]byte, error) {
 	if msg.Response || msg.OpCode != 0 || len(msg.Questions) != 1 {
 		return nil, errors.New("route: invalid real DNS query")
 	}
@@ -292,7 +323,7 @@ func resolveRealDNS(ctx context.Context, msg dnsmessage.Message, name string, ma
 		return nil, errors.New("route: cannot encode real DNS response")
 	}
 	for addr := range addresses {
-		associations.record(addr, name, time.Duration(ttl)*time.Second)
+		associations.record(addr, name, time.Duration(ttl)*time.Second, direct...)
 	}
 	return resultRaw, nil
 }

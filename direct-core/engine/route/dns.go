@@ -334,8 +334,8 @@ func dnsErrorResponse(id uint16, rcode dnsmessage.RCode) ([]byte, error) {
 // dnsDomainDest conservatively classifies a domain for A/AAAA interception.
 // DNS queries have no port/network context: a domain is rejected early only
 // when an unconditional reject matches and no earlier conditional rule could
-// allow the domain for some connection context. Otherwise FakeIP is returned
-// and the real connection performs the exact port/network decision.
+// allow the domain for some connection context. Mixed conditions retain
+// the domain identity via FakeIP; unambiguously direct names use real DNS.
 func (e *Engine) dnsDomainDest(name string) destination {
 	dec := e.matchDomainDecision(name, "", 0, false)
 	if dec.dest.kind != actionReject {
@@ -431,7 +431,7 @@ func (e *Engine) handleDNSQueryContext(ctx context.Context, raw []byte) ([]byte,
 	}
 	switch q.Type {
 	case dnsmessage.TypeA, dnsmessage.TypeAAAA:
-		if !e.fakeIPEnabled {
+		if !e.fakeIPEnabled || (dest.kind == actionDirect && e.dnsUnconditionalDirect(name)) {
 			data, err := e.realDNSAnswer(ctx, msg, name, dest, e.remoteDNS, e.realAssociations)
 			if err == nil {
 				return data, nil

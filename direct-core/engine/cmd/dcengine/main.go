@@ -6,14 +6,45 @@ package main
 import "C"
 
 import (
+	"sync"
 	"unsafe"
 
 	"v2raynew/engine/bridge"
 	"v2raynew/engine/route"
 )
 
+var handoverMu sync.Mutex
+var pendingHandover route.FakeIPHandOver
+
 func newRouteEngine(config string) (bridge.RouteEngine, error) {
-	return route.New(config)
+	handoverMu.Lock()
+	state := pendingHandover
+	pendingHandover = route.FakeIPHandOver{}
+	handoverMu.Unlock()
+	e, err := route.New(config)
+	if err == nil {
+		e.AdoptFakeIPHandover(state)
+	}
+	return e, err
+}
+
+// DCEPrepareReload captures the current session's FakeIP map just before a
+// controlled stop/start. Disable always discards unconsumed state.
+//
+//export DCEPrepareReload
+func DCEPrepareReload(enabled C.int) C.int {
+	var state route.FakeIPHandOver
+	if enabled != 0 {
+		e, ok := active.ActiveEngine().(*route.Engine)
+		if !ok {
+			return 1
+		}
+		state = e.CaptureFakeIPHandover()
+	}
+	handoverMu.Lock()
+	pendingHandover = state
+	handoverMu.Unlock()
+	return 0
 }
 
 var active = bridge.New(newRouteEngine, bridge.Options{})

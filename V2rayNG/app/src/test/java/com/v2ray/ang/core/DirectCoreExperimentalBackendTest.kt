@@ -23,9 +23,12 @@ class DirectCoreExperimentalBackendTest {
         var lastConfig: String? = null
         var lastFd: Int? = null
         var diagnosticsCalls = mutableListOf<Boolean>()
+        val reloadCalls = mutableListOf<Boolean>()
+        val lifecycle = mutableListOf<String>()
 
         override fun startEngine(configJson: String, tunFd: Int): Boolean {
             startCalls++
+            lifecycle.add("start")
             lastConfig = configJson
             lastFd = tunFd
             if (throwOnStart) throw IllegalStateException("synthetic failure")
@@ -35,8 +38,15 @@ class DirectCoreExperimentalBackendTest {
 
         override fun stop(): Boolean {
             stopCalls++
+            lifecycle.add("stop")
             if (stopResult) running = false
             return stopResult
+        }
+
+        override fun prepareReload(enabled: Boolean): Boolean {
+            reloadCalls.add(enabled)
+            lifecycle.add("reload:$enabled")
+            return true
         }
 
         override fun isRunning(): Boolean = running
@@ -318,6 +328,9 @@ class DirectCoreExperimentalBackendTest {
         assertEquals(31, runtime.lastFd)
         assertEquals(original, controller.activeSnapshot())
         assertTrue(controller.activeSnapshot() != candidateAfterSelectionChange)
+        assertEquals(listOf("start", "reload:true", "stop", "start", "reload:false"), runtime.lifecycle)
+        assertTrue(controller.stop())
+        assertEquals(listOf(true, false), runtime.reloadCalls)
     }
 
     @Test
@@ -336,6 +349,7 @@ class DirectCoreExperimentalBackendTest {
         assertEquals(0, runtime.stopCalls)
         assertEquals(1, runtime.startCalls)
         assertEquals(51, runtime.lastFd)
+        assertTrue(runtime.reloadCalls.isEmpty())
         assertTrue(controller.isRunning())
         assertEquals(original, controller.activeSnapshot())
     }
@@ -355,6 +369,7 @@ class DirectCoreExperimentalBackendTest {
         assertTrue((reloaded as DirectCoreStartResult.Failure).message.contains("stop failed"))
         assertEquals(1, runtime.stopCalls)
         assertEquals(1, runtime.startCalls)
+        assertEquals(listOf(true, false), runtime.reloadCalls)
         assertEquals(original, controller.activeSnapshot())
         assertTrue(controller.isOwned())
         assertTrue(runtime.running)

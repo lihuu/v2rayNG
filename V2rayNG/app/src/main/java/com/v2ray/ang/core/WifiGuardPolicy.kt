@@ -1,5 +1,9 @@
 package com.v2ray.ang.core
 
+enum class WifiGuardButtonAction {
+    START, FORCE_START, STOP
+}
+
 enum class WifiGuardDecision {
     /** User disabled the feature or explicitly stopped the proxy. */
     DISARMED,
@@ -44,19 +48,36 @@ object WifiGuardPolicy {
     fun formatSsidList(ssids: Collection<String>): String =
         ssids.mapNotNull { normalizeSsid(it) }.distinct().joinToString("\n")
 
+    /** A paused guard is not a running VPN. Let an explicit tap override it. */
+    fun buttonAction(isRunning: Boolean, armed: Boolean, paused: Boolean): WifiGuardButtonAction = when {
+        isRunning -> WifiGuardButtonAction.STOP
+        armed && paused -> WifiGuardButtonAction.FORCE_START
+        armed -> WifiGuardButtonAction.STOP
+        else -> WifiGuardButtonAction.START
+    }
+
+    /** Never persist a manual exception across a network departure. An unknown
+     * SSID is a transient observation; it must not cancel or apply an override. */
+    fun retainOverride(overrideSsid: String?, connected: Boolean, currentSsid: String?): String? {
+        if (!connected) return null
+        val observed = normalizeSsid(currentSsid)
+        return overrideSsid?.takeIf { observed == null || observed == it }
+    }
+
     fun evaluate(
         enabled: Boolean,
         guardArmed: Boolean,
         configuredSsids: Set<String>,
         isWifiConnected: Boolean,
         currentSsid: String?,
+        manualOverrideSsid: String? = null,
     ): WifiGuardDecision {
         if (!enabled || !guardArmed) return WifiGuardDecision.DISARMED
         if (configuredSsids.isEmpty()) return WifiGuardDecision.RUN_PROXY
         if (!isWifiConnected) return WifiGuardDecision.RUN_PROXY
 
         val normalized = normalizeSsid(currentSsid) ?: return WifiGuardDecision.HOLD_UNKNOWN_SSID
-        return if (normalized in configuredSsids) {
+        return if (normalized in configuredSsids && normalized != manualOverrideSsid) {
             WifiGuardDecision.PAUSE_ON_WIFI
         } else {
             WifiGuardDecision.RUN_PROXY

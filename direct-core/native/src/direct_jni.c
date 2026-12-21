@@ -9,6 +9,7 @@
 #include "direct_config.h"
 #include "direct_core.h"
 #include "direct_runtime.h"
+#include "direct_relay.h"
 
 #define DIRECT_CORE_CLASS "com/v2ray/ang/directcore/DirectCore"
 #define DIRECT_JNI_MAX_CONFIG_BYTES (1024 * 1024)
@@ -427,6 +428,14 @@ native_stop (JNIEnv *env, jclass clazz)
 }
 
 static jboolean
+native_prepare_reload (JNIEnv *env, jclass clazz, jboolean enabled)
+{
+    (void)env;
+    (void)clazz;
+    return direct_relay_prepare_reload (enabled ? 1 : 0) == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+static jboolean
 native_is_running (JNIEnv *env, jclass clazz)
 {
     (void)env;
@@ -535,6 +544,7 @@ static JNINativeMethod g_methods[] = {
     { "nativeStartEngine", "([BI)Z", (void *)native_start_engine },
     { "nativeStartFile", "(Ljava/lang/String;I)Z", (void *)native_start_file },
     { "nativeStop", "()Z", (void *)native_stop },
+    { "nativePrepareReload", "(Z)Z", (void *)native_prepare_reload },
     { "nativeIsRunning", "()Z", (void *)native_is_running },
     { "nativeGetStats", "()[J", (void *)native_get_stats },
     { "nativeSetDiagnosticsEnabled", "(Z)V",
