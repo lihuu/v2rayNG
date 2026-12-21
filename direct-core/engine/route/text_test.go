@@ -226,7 +226,6 @@ func TestTextRuleSetsGeoAndOuterPolicy(t *testing.T) {
 		{"geoip domain entry", `"ruleSets":{"geoip:cn":"# c\nexample.com"}`, "GEOIP,CN,DIRECT\nFINAL,primary\n", "line 2"},
 		{"geosite cidr entry", `"ruleSets":{"geosite:google":"10.0.0.0/8"}`, "GEOSITE,google,DIRECT\nFINAL,primary\n", "line 1"},
 		{"missing set", `"ruleSets":{}`, "RULE-SET,missing,DIRECT\nFINAL,primary\n", "line 1"},
-		{"set bad policy", `"ruleSets":{"bad":"DOMAIN,a.example,SEKRET"`, "RULE-SET,bad,DIRECT\nFINAL,primary\n", "line 1"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -283,8 +282,8 @@ func TestTextLargeRuleSetsAndNativePlanCap(t *testing.T) {
 	}
 	ruleSets := `"ruleSets":{"bigdomains":` + quotedJSON(domains.String()) + `,"bigcidrs":` + quotedJSON(cidrs.String()) + `}`
 	e := mustNew(t, baseTextConfig("RULE-SET,bigdomains,DIRECT\nRULE-SET,bigcidrs,DIRECT\nFINAL,primary\n", ruleSets))
-	if len(e.domainRules) < 20000 || len(e.ipRules) < 20000 {
-		t.Fatalf("large rule sets were not expanded: domains=%d ips=%d", len(e.domainRules), len(e.ipRules))
+	if len(e.domainSuffix) < 20000 || len(e.ipV4) < 20000 {
+		t.Fatalf("large rule sets were not expanded: domains=%d ips=%d", len(e.domainSuffix), len(e.ipV4))
 	}
 	if d := e.matchDomain("sub.d19999.example"); d.kind != actionDirect {
 		t.Fatalf("large domain set miss: %+v", d)

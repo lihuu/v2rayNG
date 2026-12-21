@@ -1,5 +1,6 @@
 import com.android.build.api.variant.BuildConfigField
 import com.android.build.api.variant.FilterConfiguration
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -11,6 +12,38 @@ val directCoreTestBuild = when (providers.gradleProperty("DIRECT_CORE_TEST_BUILD
     null, "false" -> false
     "true" -> true
     else -> error("DIRECT_CORE_TEST_BUILD must be true or false")
+}
+
+val abiFilterList = providers.gradleProperty("ABI_FILTERS").orNull?.split(';')
+val selectedAbis = if (abiFilterList.isNullOrEmpty()) {
+    listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+} else {
+    abiFilterList
+}
+val directCoreAarOverride = providers.gradleProperty("DIRECT_CORE_AAR").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+if (directCoreAarOverride != null) {
+    check(directCoreTestBuild) { "DIRECT_CORE_AAR requires DIRECT_CORE_TEST_BUILD=true" }
+    val aar = file(directCoreAarOverride)
+    check(aar.isFile) { "DIRECT_CORE_AAR does not exist: $directCoreAarOverride" }
+    val (coreAbis, engineAbis) = ZipFile(aar).use { zip ->
+        val core = mutableSetOf<String>()
+        val engine = mutableSetOf<String>()
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val parts = entries.nextElement().name.split('/')
+            if (parts.size == 3 && parts[0] == "jni") {
+                if (parts[2] == "libdirectcore.so") core.add(parts[1])
+                if (parts[2] == "libdcengine.so") engine.add(parts[1])
+            }
+        }
+        core to engine
+    }
+    val expectedAbis = selectedAbis.toSet()
+    check(coreAbis == expectedAbis && engineAbis == expectedAbis) {
+        "DIRECT_CORE_AAR ABIs (core=$coreAbis engine=$engineAbis) must match selected ABIs $expectedAbis"
+    }
 }
 
 android {
@@ -32,7 +65,6 @@ android {
         versionCode = 767
         versionName = "2.4.7"
 
-        val abiFilterList = providers.gradleProperty("ABI_FILTERS").orNull?.split(';')
         splits {
             abi {
                 isEnable = true
@@ -40,12 +72,7 @@ android {
                 if (!abiFilterList.isNullOrEmpty()) {
                     include(*abiFilterList.toTypedArray())
                 } else {
-                    include(
-                        "arm64-v8a",
-                        "armeabi-v7a",
-                        "x86_64",
-                        "x86"
-                    )
+                    include(*selectedAbis.toTypedArray())
                 }
                 isUniversalApk = abiFilterList.isNullOrEmpty()
             }
@@ -77,13 +104,18 @@ android {
 
     sourceSets {
         getByName("main") {
-            jniLibs.directories.add("libs")
+            if (!directCoreTestBuild) {
+                jniLibs.directories.add("libs")
+                java.directories.add("src/legacyNative/java")
+                kotlin.directories.add("src/legacyNative/java")
+            }
         }
         if (directCoreTestBuild) {
             val testSourceSet = maybeCreate("playstoreDebug")
-            testSourceSet.java.srcDir("src/directCoreTest/java")
-            testSourceSet.kotlin.srcDir("src/directCoreTest/java")
-            testSourceSet.res.srcDir("src/directCoreTest/res")
+            testSourceSet.java.directories.add("src/directCoreTest/java")
+            testSourceSet.kotlin.directories.add("src/directCoreTest/java")
+            testSourceSet.res.directories.add("src/directCoreTest/res")
+            testSourceSet.assets.directories.add("src/directCoreTest/assets")
             testSourceSet.manifest.srcFile("src/directCoreTest/AndroidManifest.xml")
         }
     }
@@ -144,6 +176,9 @@ kotlin {
 }
 
 androidComponents {
+    beforeVariants { variantBuilder ->
+        if (directCoreTestBuild && variantBuilder.name != "playstoreDebug") variantBuilder.enable = false
+    }
     onVariants { variant ->
         val isFdroid = variant.productFlavors.any { it.first == "distribution" && it.second == "fdroid" }
         val isDirectCoreTest = directCoreTestBuild && variant.name == "playstoreDebug"
@@ -191,8 +226,17 @@ androidComponents {
 }
 
 dependencies {
-    // Core Libraries
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
+    // Core Libraries. A direct-test ABI override replaces the bundled full-ABI
+    // direct-engine.aar instead of adding a second copy through fileTree.
+    val localAppLibs = fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar")))
+    if (directCoreAarOverride != null) {
+        localAppLibs.exclude("direct-engine.aar")
+    }
+    if (directCoreTestBuild) localAppLibs.exclude("libv2ray.aar")
+    implementation(localAppLibs)
+    if (directCoreAarOverride != null) {
+        implementation(files(file(directCoreAarOverride)))
+    }
 
     // AndroidX Core Libraries
     implementation(libs.androidx.core.ktx)

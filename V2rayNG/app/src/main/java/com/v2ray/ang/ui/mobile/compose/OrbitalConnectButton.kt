@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -32,11 +33,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 enum class OrbitalState { IDLE, CONNECTING, CONNECTED }
+
+internal fun orbitalAnimationDuration(state: OrbitalState, visible: Boolean): Int? = when {
+    !visible || state == OrbitalState.IDLE -> null
+    state == OrbitalState.CONNECTING -> 2000
+    else -> 7000
+}
 
 /**
  * Iconic Emerald Minimal circular power button rendered natively in Compose Canvas.
@@ -54,22 +63,21 @@ fun OrbitalConnectButton(
     val em = LocalEmeraldPalette.current
     val isActive = state == OrbitalState.CONNECTED || state == OrbitalState.CONNECTING
 
-    val transition = rememberInfiniteTransition(label = "orbital")
-    val orbitAngle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (state == OrbitalState.CONNECTING) 2000 else 7000,
-                easing = LinearEasing,
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val duration = orbitalAnimationDuration(state, lifecycleState.isAtLeast(Lifecycle.State.STARTED))
+    val orbitAngle = if (duration != null) {
+        val transition = rememberInfiniteTransition(label = "orbital")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = duration, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
             ),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "orbitAngle",
-    )
+            label = "orbitAngle",
+        )
+    } else null
 
-    val phase = if (isActive) orbitAngle else 0f
-    val pulse = if (isActive) (sin(phase.toDouble()).toFloat() + 1f) * 0.5f else 0f
     val buttonSize = size * 0.62f
 
     Box(
@@ -85,6 +93,9 @@ fun OrbitalConnectButton(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // Read the per-frame state in draw, not composition: only this canvas redraws.
+            val phase = orbitAngle?.value ?: 0f
+            val pulse = if (isActive) (sin(phase.toDouble()).toFloat() + 1f) * 0.5f else 0f
             val cx = this.size.width / 2f
             val cy = this.size.height / 2f
             val maxR = this.size.minDimension / 2f

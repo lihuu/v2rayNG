@@ -64,11 +64,11 @@ func TestDNSInterceptionUDPAndTCP(t *testing.T) {
 		return addr
 	}
 
-	addr1 := getA("video.example.cn")
-	if addr2 := getA("VIDEO.EXAMPLE.CN."); addr2 != addr1 {
+	addr1 := getA("video.example.net")
+	if addr2 := getA("VIDEO.EXAMPLE.NET."); addr2 != addr1 {
 		t.Fatalf("stable mapping changed: %v != %v", addr1, addr2)
 	}
-	v6 := getAAAA("video.example.cn")
+	v6 := getAAAA("video.example.net")
 	v4Slot, _ := fakeSlotFromAddr(addr1)
 	v6Slot, _ := fakeSlotFromAddr(v6)
 	if v4Slot != v6Slot {
@@ -77,7 +77,7 @@ func TestDNSInterceptionUDPAndTCP(t *testing.T) {
 
 	// Rejected domains and non-A/AAAA queries.
 	for _, qtype := range []dnsmessage.Type{dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB, dnsmessage.TypeMX} {
-		raw := buildDNSQuery(t, 77, "video.example.cn.", qtype)
+		raw := buildDNSQuery(t, 77, "video.example.net.", qtype)
 		respRaw, err := e.handleDNSQuery(raw)
 		if err != nil {
 			t.Fatalf("query type %v: %v", qtype, err)
@@ -105,7 +105,7 @@ func TestDNSInterceptionUDPAndTCP(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- e.Serve(ctx, "udp", "192.0.2.53:53", srv) }()
 	_ = cli.SetDeadline(time.Now().Add(3 * time.Second))
-	if _, err := cli.Write(buildDNSQuery(t, 0x1111, "example.cn.", dnsmessage.TypeA)); err != nil {
+	if _, err := cli.Write(buildDNSQuery(t, 0x1111, "example.net.", dnsmessage.TypeA)); err != nil {
 		t.Fatalf("udp dns write: %v", err)
 	}
 	buf := make([]byte, 65535)
@@ -118,7 +118,7 @@ func TestDNSInterceptionUDPAndTCP(t *testing.T) {
 		t.Fatalf("unexpected UDP DNS response: %+v", msg)
 	}
 	// Multiple questions -> FormatError rather than crash or leak.
-	bad := buildDNSQuery(t, 0x1112, "example.cn.", dnsmessage.TypeA)
+	bad := buildDNSQuery(t, 0x1112, "example.net.", dnsmessage.TypeA)
 	bad[4], bad[5] = 0, 2
 	if _, err := cli.Write(bad); err != nil {
 		t.Fatalf("udp bad dns write: %v", err)
@@ -142,7 +142,7 @@ func TestDNSInterceptionUDPAndTCP(t *testing.T) {
 	tdone := make(chan error, 1)
 	go func() { tdone <- e.Serve(tctx, "tcp", "192.0.2.53:53", tsrv) }()
 	_ = tcli.SetDeadline(time.Now().Add(3 * time.Second))
-	writeTCPDNS(t, tcli, buildDNSQuery(t, 0x3333, "example.cn.", dnsmessage.TypeA))
+	writeTCPDNS(t, tcli, buildDNSQuery(t, 0x3333, "example.net.", dnsmessage.TypeA))
 	writeTCPDNS(t, tcli, buildDNSQuery(t, 0x3334, "deny.example.", dnsmessage.TypeA))
 	r1 := unpackDNS(t, readTCPDNS(t, tcli))
 	if r1.ID != 0x3333 || len(r1.Answers) != 1 {

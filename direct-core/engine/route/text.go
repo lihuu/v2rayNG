@@ -12,14 +12,17 @@ import (
 )
 
 const (
-	// MaxTextRules bounds the number of expanded rules accepted in text mode.
-	// External rule sets may contain at least twenty thousand entries.
+	// MaxTextRules bounds top-level text rules and ordinary rule-set bodies.
+	// GeoSite categories are larger (official CN currently has 108260 entries);
+	// only the independent geosite/ruleSetFiles path gets the bounded larger cap.
 	MaxTextRules = 100000
 
 	maxTextBytes       = 16 << 20
 	maxRuleSets        = 256
 	maxRuleSetBytes    = 32 << 20
 	maxRuleSetRules    = 100000
+	maxGeoSiteSetRules = 300000
+	maxExpandedRules   = 300000
 	maxRuleSetKeyLen   = 1024
 	maxRegexRules      = 4096
 	maxRegexPatternLen = 4096
@@ -38,28 +41,122 @@ const (
 )
 
 type setRule struct {
-	kind   ruleKind
-	value  string
-	re     *regexp.Regexp
-	prefix netip.Prefix
-	line   int
-	limit  matchLimit
+	kind    ruleKind
+	value   string
+	pattern string
+	re      *regexp.Regexp
+	prefix  netip.Prefix
+	line    int
+	limit   matchLimit
 }
 
 type parsedRuleSet struct {
 	rules []setRule
+	stats RuleStats
 }
 
 type textParser struct {
 	outbounds  map[string]outbound.Config
 	groups     map[string]string
+	setBodies  map[string]string
 	sets       map[string]*parsedRuleSet
+	setStats   map[string]RuleStats
 	regexCount int
 }
 
 type compiledText struct {
-	defaultDest destination
+	defaultDest   destination
+	defaultSource ruleSource
+	finalLine     int
 	ruleSink
+	ruleTextStats RuleStats
+	setStats      map[string]RuleStats
+}
+
+// RouteError carries privacy-safe source location information for text rule
+// compilation failures. It never includes rule bodies, domains or credentials.
+type RouteError struct {
+	SourceID string
+	TopLine  int
+	SetLine  int
+	Message  string
+	Stats    *RuleStats
+}
+
+func sanitizeSourceID(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) > maxRuleSetKeyLen {
+		id = id[:maxRuleSetKeyLen]
+	}
+	lower := strings.ToLower(id)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if q := strings.IndexAny(id, "?#"); q >= 0 {
+			id = id[:q]
+		}
+		if scheme := strings.Index(id, "://"); scheme >= 0 {
+			start := scheme + 3
+			slash := strings.IndexByte(id[start:], '/')
+			at := strings.IndexByte(id[start:], '@')
+			if at >= 0 && (slash < 0 || at < slash) {
+				id = id[:start] + id[start+at+1:]
+			}
+		}
+	}
+	return id
+}
+
+func (e *RouteError) Error() string {
+	id := sanitizeSourceID(e.SourceID)
+	switch {
+	case e.TopLine > 0 && e.SetLine > 0:
+		return fmt.Sprintf("route: ruleText line %d: ruleSets[%s] line %d: %s",
+			e.TopLine, id, e.SetLine, e.Message)
+	case e.TopLine > 0 && (id == "" || id == "ruleText"):
+		return fmt.Sprintf("route: ruleText line %d: %s", e.TopLine, e.Message)
+	case e.TopLine > 0:
+		return fmt.Sprintf("route: ruleText line %d: ruleSets[%s]: %s",
+			e.TopLine, id, e.Message)
+	case e.SetLine > 0:
+		return fmt.Sprintf("route: ruleSets[%s] line %d: %s",
+			id, e.SetLine, e.Message)
+	case id != "" && id != "ruleText":
+		return fmt.Sprintf("route: %s: %s", id, e.Message)
+	default:
+		return "route: " + e.Message
+	}
+}
+
+func routeError(sourceID string, topLine, setLine int, msg string) *RouteError {
+	return &RouteError{SourceID: sourceID, TopLine: topLine, SetLine: setLine, Message: msg}
+}
+
+func (r RuleStats) add(other RuleStats) RuleStats {
+	return RuleStats{
+		Valid:     r.Valid + other.Valid,
+		Duplicate: r.Duplicate + other.Duplicate,
+		Ignored:   r.Ignored + other.Ignored,
+		Errors:    r.Errors + other.Errors,
+	}
+}
+
+func validateRemotePolicy(token string) error {
+	if token == "" || len(token) > maxPolicyNameLen || hasControlByte(token) {
+		return errors.New("invalid policy column")
+	}
+	if strings.EqualFold(token, "final") {
+		return errors.New("invalid policy column")
+	}
+	return nil
+}
+
+func regexPolicyAmbiguous(token string) bool {
+	// A regexp column containing unescaped top-level regex operators cannot be
+	// distinguished from a no-policy pattern split at a comma. Policy names in
+	// rule sets remain arbitrary metadata, but reject regex-like fragments.
+	if token == "" || len(token) > maxPolicyNameLen || hasControlByte(token) {
+		return true
+	}
+	return strings.ContainsAny(token, "^$*+?[](){}|\\")
 }
 
 func parseRuleSetsValue(v jValue) (map[string]string, error) {
@@ -510,16 +607,16 @@ func (p *textParser) resolvePolicy(token string) (destination, error) {
 	}
 	switch strings.ToLower(token) {
 	case "direct":
-		return destination{kind: actionDirect}, nil
+		return destination{kind: actionDirect, alias: token}, nil
 	case "reject":
-		return destination{kind: actionReject}, nil
+		return destination{kind: actionReject, alias: token}, nil
 	}
 	if cfg, ok := p.outbounds[token]; ok {
-		return destination{kind: actionProxy, proxy: cfg}, nil
+		return destination{kind: actionProxy, proxy: cfg, alias: token}, nil
 	}
 	if node, ok := p.groups[token]; ok {
 		if cfg, ok := p.outbounds[node]; ok {
-			return destination{kind: actionProxy, proxy: cfg}, nil
+			return destination{kind: actionProxy, proxy: cfg, alias: token}, nil
 		}
 	}
 	return destination{}, errors.New("unknown policy")
@@ -537,25 +634,61 @@ func (p *textParser) resolveFinalPolicy(token string) (destination, error) {
 	return dest, nil
 }
 
-func (p *textParser) lookupSet(name string) (*parsedRuleSet, error) {
-	if prs, ok := p.sets[name]; ok {
-		return prs, nil
+func (p *textParser) findSetKey(name string) (string, error) {
+	if _, ok := p.setBodies[name]; ok {
+		return name, nil
 	}
 	low := strings.ToLower(name)
-	var found *parsedRuleSet
-	for key, prs := range p.sets {
+	found := ""
+	for key := range p.setBodies {
 		if strings.ToLower(key) != low {
 			continue
 		}
-		if found != nil {
-			return nil, errors.New("ambiguous rule set")
+		if found != "" {
+			return "", errors.New("ambiguous rule set")
 		}
-		found = prs
+		found = key
 	}
-	if found == nil {
-		return nil, errors.New("missing rule set")
+	if found == "" {
+		return "", errors.New("unknown rule set")
 	}
 	return found, nil
+}
+
+type setParseError struct {
+	line  int
+	msg   string
+	stats RuleStats
+}
+
+func (e *setParseError) Error() string { return e.msg }
+
+func (p *textParser) lookupSet(name string, outerLine int) (*parsedRuleSet, string, error) {
+	if prs, ok := p.sets[name]; ok {
+		return prs, name, nil
+	}
+	key, err := p.findSetKey(name)
+	if err != nil {
+		return nil, "", routeError(name, outerLine, 0, err.Error())
+	}
+	if prs, ok := p.sets[key]; ok {
+		return prs, key, nil
+	}
+	prs, err := p.parseSetBody(p.setBodies[key], setRuleLimit(key))
+	if err != nil {
+		var se *setParseError
+		if errors.As(err, &se) {
+			p.setStats[sanitizeSourceID(key)] = se.stats
+			re := routeError(key, outerLine, se.line, se.msg)
+			st := se.stats
+			re.Stats = &st
+			return nil, key, re
+		}
+		return nil, key, routeError(key, outerLine, 0, err.Error())
+	}
+	p.sets[key] = prs
+	p.setStats[sanitizeSourceID(key)] = prs.stats
+	return prs, key, nil
 }
 
 func (p *textParser) parseTypedRule(upper string, fields []string, requirePolicy bool) (setRule, string, bool, error) {
@@ -601,16 +734,31 @@ func (p *textParser) parseTypedRule(upper string, fields []string, requirePolicy
 		if len(fields) < 2 {
 			return sr, "", false, errors.New("invalid regex rule")
 		}
-		pattern := fields[1]
-		if len(fields) >= 3 {
-			policy, hasPolicy = fields[len(fields)-1], true
-			pattern = strings.Join(fields[1:len(fields)-1], ",")
-			if policy == "" {
-				return sr, "", false, errors.New("invalid regex rule")
+		pattern := ""
+		if requirePolicy {
+			if len(fields) < 3 {
+				return sr, "", false, errors.New("missing policy")
 			}
-		}
-		if requirePolicy && !hasPolicy {
-			return sr, "", false, errors.New("missing policy")
+			if len(fields) >= 3 {
+				policy, hasPolicy = fields[len(fields)-1], true
+				pattern = strings.Join(fields[1:len(fields)-1], ",")
+				if policy == "" {
+					return sr, "", false, errors.New("invalid regex rule")
+				}
+			}
+		} else {
+			switch len(fields) {
+			case 2:
+				pattern = fields[1]
+			case 3:
+				if regexPolicyAmbiguous(fields[2]) {
+					return sr, "", false, errors.New("ambiguous regex rule")
+				}
+				pattern = fields[1]
+				policy, hasPolicy = fields[2], true
+			default:
+				return sr, "", false, errors.New("ambiguous regex rule")
+			}
 		}
 		if pattern == "" || len(pattern) > maxRegexPatternLen {
 			return sr, "", false, errors.New("invalid regex")
@@ -623,7 +771,7 @@ func (p *textParser) parseTypedRule(upper string, fields []string, requirePolicy
 			return sr, "", false, errors.New("invalid regex")
 		}
 		p.regexCount++
-		sr.kind, sr.re = ruleKindRegex, re
+		sr.kind, sr.re, sr.pattern = ruleKindRegex, re, pattern
 	case "IP-CIDR", "IP-CIDR6", "IP6-CIDR":
 		if len(fields) < 2 || fields[1] == "" {
 			return sr, "", false, errors.New("invalid cidr rule")
@@ -703,44 +851,94 @@ func parsePureSetRule(fields []string) (setRule, string, bool, error) {
 	return sr, policy, hasPolicy, nil
 }
 
-func (p *textParser) parseSetBody(body string) (*parsedRuleSet, error) {
+func (sr setRule) dedupeKey(policy string, hasPolicy bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d|", sr.kind)
+	switch sr.kind {
+	case ruleKindRegex:
+		b.WriteString(sr.pattern)
+	case ruleKindCIDR:
+		b.WriteString(sr.prefix.String())
+	default:
+		b.WriteString(sr.value)
+	}
+	b.WriteByte('|')
+	fmt.Fprintf(&b, "n%d|", sr.limit.network)
+	if sr.limit.ports == nil {
+		b.WriteString("p*")
+	} else {
+		for _, r := range sr.limit.ports.ranges {
+			fmt.Fprintf(&b, "p%d-%d,", r.lo, r.hi)
+		}
+	}
+	b.WriteByte('|')
+	if hasPolicy {
+		b.WriteString("m1:")
+		b.WriteString(policy)
+	} else {
+		b.WriteString("m0")
+	}
+	return b.String()
+}
+
+func setRuleLimit(key string) int {
+	if strings.HasPrefix(strings.ToLower(key), "geosite:") {
+		return maxGeoSiteSetRules
+	}
+	return maxRuleSetRules
+}
+
+func (p *textParser) parseSetBody(body string, maxRules int) (*parsedRuleSet, error) {
+	if maxRules <= 0 {
+		maxRules = maxRuleSetRules
+	}
+	prs := &parsedRuleSet{}
 	if len(body) > maxRuleSetBytes {
-		return nil, errors.New("route: ruleSets too large")
+		prs.stats.Errors = 1
+		return prs, &setParseError{line: 1, msg: "route: ruleSets too large", stats: prs.stats}
 	}
 	lines := splitRuleLines(body)
-	rules := make([]setRule, 0)
+	// The input size and rule count are bounded above. Reserve once to avoid
+	// repeatedly copying large rule arrays and growing the deduplication map.
+	capacity := min(len(lines), maxRules)
+	prs.rules = make([]setRule, 0, capacity)
+	seen := make(map[string]struct{}, capacity)
+	fail := func(line int, msg string) (*parsedRuleSet, error) {
+		prs.stats.Errors++
+		return prs, &setParseError{line: line, msg: msg, stats: prs.stats}
+	}
 	for i, raw := range lines {
 		lineNo := i + 1
 		s := strings.TrimSpace(raw)
-		if isIgnoredRuleLine(s) {
-			continue
-		}
-		if isRuleSectionHeader(s) {
+		if isIgnoredRuleLine(s) || isRuleSectionHeader(s) {
+			if !(s == "" && i == len(lines)-1) {
+				prs.stats.Ignored++
+			}
 			continue
 		}
 		if strings.HasPrefix(s, "[") {
-			return nil, fmt.Errorf("route: ruleSets line %d: invalid section", lineNo)
+			return fail(lineNo, "invalid section")
 		}
 		if _, isMatch, matchErr := matchLineRest(s); isMatch {
 			if matchErr != nil {
-				return nil, fmt.Errorf("route: ruleSets line %d: invalid rule", lineNo)
+				return fail(lineNo, "invalid rule")
 			}
-			return nil, fmt.Errorf("route: ruleSets line %d: MATCH is not allowed", lineNo)
+			return fail(lineNo, "MATCH is not allowed")
 		}
 		fields := splitRuleFields(s)
 		if len(fields) == 0 || fields[0] == "" {
-			return nil, fmt.Errorf("route: ruleSets line %d: invalid rule", lineNo)
+			return fail(lineNo, "invalid rule")
 		}
 		fields, limit, modErr := splitRuleModifiers(fields)
 		if modErr != nil || len(fields) == 0 || fields[0] == "" {
-			return nil, fmt.Errorf("route: ruleSets line %d: invalid rule", lineNo)
+			return fail(lineNo, "invalid rule")
 		}
 		upper := strings.ToUpper(fields[0])
 		switch upper {
 		case "FINAL":
-			return nil, fmt.Errorf("route: ruleSets line %d: FINAL is not allowed", lineNo)
+			return fail(lineNo, "FINAL is not allowed")
 		case "RULE-SET", "GEOIP", "GEOSITE":
-			return nil, fmt.Errorf("route: ruleSets line %d: nested rule sets are not allowed", lineNo)
+			return fail(lineNo, "nested rule sets are not allowed")
 		}
 		var (
 			sr        setRule
@@ -752,45 +950,43 @@ func (p *textParser) parseSetBody(body string) (*parsedRuleSet, error) {
 		case "DOMAIN", "HOST", "DOMAIN-SUFFIX", "HOST-SUFFIX", "DOMAIN-KEYWORD", "HOST-KEYWORD",
 			"DOMAIN-REGEX", "HOST-REGEX", "IP-CIDR", "IP-CIDR6", "IP6-CIDR":
 			sr, policy, hasPolicy, err = p.parseTypedRule(upper, fields, false)
-			sr.limit = limit
 		default:
 			sr, policy, hasPolicy, err = parsePureSetRule(fields)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("route: ruleSets line %d: %s", lineNo, err.Error())
+			return fail(lineNo, err.Error())
 		}
 		if hasPolicy {
-			if _, err := p.resolvePolicy(policy); err != nil {
-				return nil, fmt.Errorf("route: ruleSets line %d: unknown policy", lineNo)
+			if err := validateRemotePolicy(policy); err != nil {
+				return fail(lineNo, "invalid policy column")
 			}
 		}
-		if len(rules) >= maxRuleSetRules {
-			return nil, fmt.Errorf("route: ruleSets line %d: too many rules", lineNo)
-		}
+		sr.limit = limit
 		sr.line = lineNo
-		rules = append(rules, sr)
-	}
-	return &parsedRuleSet{rules: rules}, nil
-}
-
-func (p *textParser) parseSetBodies(ruleSets map[string]string) error {
-	keys := make([]string, 0, len(ruleSets))
-	for key := range ruleSets {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		prs, err := p.parseSetBody(ruleSets[key])
-		if err != nil {
-			return err
+		key := sr.dedupeKey(policy, hasPolicy)
+		if _, dup := seen[key]; dup {
+			prs.stats.Duplicate++
+			continue
 		}
-		p.sets[key] = prs
+		if len(prs.rules) >= maxRules {
+			return fail(lineNo, "too many rules")
+		}
+		seen[key] = struct{}{}
+		prs.rules = append(prs.rules, sr)
+		prs.stats.Valid++
 	}
-	return nil
+	if len(prs.rules) == 0 {
+		line := 1
+		if len(lines) > 1 {
+			line = len(lines)
+		}
+		return fail(line, "empty rule set")
+	}
+	return prs, nil
 }
 
 func ruleLineError(line int, msg string) error {
-	return fmt.Errorf("route: ruleText line %d: %s", line, msg)
+	return routeError("ruleText", line, 0, msg)
 }
 
 func compileRuleText(ruleText string, outbounds map[string]outbound.Config, groups map[string]string, ruleSets map[string]string) (*compiledText, error) {
@@ -800,26 +996,33 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 	p := &textParser{
 		outbounds: outbounds,
 		groups:    groups,
+		setBodies: ruleSets,
 		sets:      make(map[string]*parsedRuleSet),
+		setStats:  make(map[string]RuleStats),
 	}
-	if err := p.parseSetBodies(ruleSets); err != nil {
-		return nil, err
+	if p.setBodies == nil {
+		p.setBodies = make(map[string]string)
 	}
 
-	result := &compiledText{}
+	result := &compiledText{setStats: make(map[string]RuleStats)}
 	seq := 0
 	ruleCount := 0
-	appendRule := func(sr setRule, dest destination, outerLine int, onlyDomain, onlyIP bool) error {
+	appendRule := func(sr setRule, dest destination, sourceID string, outerLine, setLine int, onlyDomain, onlyIP bool) error {
 		if onlyDomain && sr.kind == ruleKindCIDR {
-			return fmt.Errorf("route: ruleText line %d: ruleSets line %d: invalid GEOSITE entry", outerLine, sr.line)
+			return routeError(sourceID, outerLine, setLine, "invalid GEOSITE entry")
 		}
 		if onlyIP && sr.kind != ruleKindCIDR {
-			return fmt.Errorf("route: ruleText line %d: ruleSets line %d: invalid GEOIP entry", outerLine, sr.line)
+			return routeError(sourceID, outerLine, setLine, "invalid GEOIP entry")
 		}
-		if ruleCount >= MaxTextRules {
-			return ruleLineError(outerLine, "too many rules")
+		if ruleCount >= maxExpandedRules {
+			return routeError(sourceID, outerLine, setLine, "too many rules")
 		}
-		lr := logicalRule{order: seq, dest: dest, limit: sr.limit}
+		lr := logicalRule{
+			order:  seq,
+			dest:   dest,
+			limit:  sr.limit,
+			source: ruleSource{SourceID: sanitizeSourceID(sourceID), TopLine: outerLine, SetLine: setLine},
+		}
 		switch sr.kind {
 		case ruleKindExact:
 			lr.domains = []domainMatcher{{value: sr.value}}
@@ -832,7 +1035,7 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 		case ruleKindCIDR:
 			lr.cidrs = []netip.Prefix{sr.prefix}
 		default:
-			return ruleLineError(outerLine, "invalid rule")
+			return routeError(sourceID, outerLine, setLine, "invalid rule")
 		}
 		result.appendLogical(lr)
 		seq++
@@ -842,13 +1045,14 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 
 	lines := splitRuleLines(ruleText)
 	finalSeen := false
+	topRuleCount := 0
 	for i, raw := range lines {
 		lineNo := i + 1
 		s := strings.TrimSpace(raw)
-		if isIgnoredRuleLine(s) {
-			continue
-		}
-		if isRuleSectionHeader(s) {
+		if isIgnoredRuleLine(s) || isRuleSectionHeader(s) {
+			if !(s == "" && i == len(lines)-1) {
+				result.ruleTextStats.Ignored++
+			}
 			continue
 		}
 		if strings.HasPrefix(s, "[") {
@@ -861,9 +1065,10 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 			if finalSeen {
 				return nil, ruleLineError(lineNo, "rule after FINAL")
 			}
-			if ruleCount >= MaxTextRules {
+			if topRuleCount >= MaxTextRules || ruleCount >= maxExpandedRules {
 				return nil, ruleLineError(lineNo, "too many rules")
 			}
+			topRuleCount++
 			parts := strings.SplitN(matchPayload, "\x00", 2)
 			if len(parts) != 2 {
 				return nil, ruleLineError(lineNo, "invalid MATCH rule")
@@ -880,9 +1085,17 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 			if err != nil {
 				return nil, ruleLineError(lineNo, "unknown policy")
 			}
-			result.appendLogical(logicalRule{order: seq, dest: dest, domains: domains, cidrs: cidrs, limit: limit})
+			result.appendLogical(logicalRule{
+				order:   seq,
+				dest:    dest,
+				domains: domains,
+				cidrs:   cidrs,
+				limit:   limit,
+				source:  ruleSource{SourceID: "ruleText", TopLine: lineNo},
+			})
 			seq++
 			ruleCount++
+			result.ruleTextStats.Valid++
 			continue
 		}
 		fields := splitRuleFields(s)
@@ -894,6 +1107,10 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 			return nil, ruleLineError(lineNo, "invalid rule modifier")
 		}
 		upper := strings.ToUpper(fields[0])
+		if topRuleCount >= MaxTextRules {
+			return nil, ruleLineError(lineNo, "too many rules")
+		}
+		topRuleCount++
 		if finalSeen {
 			if upper == "FINAL" {
 				return nil, ruleLineError(lineNo, "duplicate FINAL")
@@ -910,6 +1127,8 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 				return nil, ruleLineError(lineNo, "invalid FINAL policy")
 			}
 			result.defaultDest = dest
+			result.defaultSource = ruleSource{SourceID: "ruleText", TopLine: lineNo}
+			result.finalLine = lineNo
 			finalSeen = true
 		case "RULE-SET":
 			if len(fields) != 3 || fields[1] == "" || fields[2] == "" {
@@ -919,15 +1138,16 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 			if err != nil {
 				return nil, ruleLineError(lineNo, "unknown policy")
 			}
-			prs, err := p.lookupSet(fields[1])
+			prs, setKey, err := p.lookupSet(fields[1], lineNo)
 			if err != nil {
-				return nil, ruleLineError(lineNo, "unknown rule set")
+				return nil, err
 			}
 			for _, sr := range prs.rules {
-				if err := appendRule(sr, dest, lineNo, false, false); err != nil {
+				if err := appendRule(sr, dest, setKey, lineNo, sr.line, false, false); err != nil {
 					return nil, err
 				}
 			}
+			result.ruleTextStats.Valid++
 		case "GEOIP":
 			if len(fields) < 3 || len(fields) > 4 || fields[1] == "" || fields[2] == "" {
 				return nil, ruleLineError(lineNo, "invalid GEOIP")
@@ -939,15 +1159,16 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 			if err != nil {
 				return nil, ruleLineError(lineNo, "unknown policy")
 			}
-			prs, err := p.lookupSet("geoip:" + strings.ToLower(fields[1]))
+			prs, setKey, err := p.lookupSet("geoip:"+strings.ToLower(fields[1]), lineNo)
 			if err != nil {
-				return nil, ruleLineError(lineNo, "unknown rule set")
+				return nil, err
 			}
 			for _, sr := range prs.rules {
-				if err := appendRule(sr, dest, lineNo, false, true); err != nil {
+				if err := appendRule(sr, dest, setKey, lineNo, sr.line, false, true); err != nil {
 					return nil, err
 				}
 			}
+			result.ruleTextStats.Valid++
 		case "GEOSITE":
 			if len(fields) != 3 || fields[1] == "" || fields[2] == "" {
 				return nil, ruleLineError(lineNo, "invalid GEOSITE")
@@ -956,15 +1177,16 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 			if err != nil {
 				return nil, ruleLineError(lineNo, "unknown policy")
 			}
-			prs, err := p.lookupSet("geosite:" + strings.ToLower(fields[1]))
+			prs, setKey, err := p.lookupSet("geosite:"+strings.ToLower(fields[1]), lineNo)
 			if err != nil {
-				return nil, ruleLineError(lineNo, "unknown rule set")
+				return nil, err
 			}
 			for _, sr := range prs.rules {
-				if err := appendRule(sr, dest, lineNo, true, false); err != nil {
+				if err := appendRule(sr, dest, setKey, lineNo, sr.line, true, false); err != nil {
 					return nil, err
 				}
 			}
+			result.ruleTextStats.Valid++
 		case "DOMAIN", "HOST", "DOMAIN-SUFFIX", "HOST-SUFFIX", "DOMAIN-KEYWORD", "HOST-KEYWORD",
 			"DOMAIN-REGEX", "HOST-REGEX", "IP-CIDR", "IP-CIDR6", "IP6-CIDR":
 			sr, policy, hasPolicy, err := p.parseTypedRule(upper, fields, true)
@@ -980,15 +1202,20 @@ func compileRuleText(ruleText string, outbounds map[string]outbound.Config, grou
 			}
 			sr.line = lineNo
 			sr.limit = limit
-			if err := appendRule(sr, dest, lineNo, false, false); err != nil {
+			if err := appendRule(sr, dest, "ruleText", lineNo, 0, false, false); err != nil {
 				return nil, err
 			}
+			result.ruleTextStats.Valid++
 		default:
 			return nil, ruleLineError(lineNo, "unknown rule type")
 		}
 	}
 	if !finalSeen {
 		return nil, fmt.Errorf("route: ruleText line %d: missing FINAL", len(lines))
+	}
+	result.setStats = make(map[string]RuleStats, len(p.setStats))
+	for k, v := range p.setStats {
+		result.setStats[k] = v
 	}
 	return result, nil
 }

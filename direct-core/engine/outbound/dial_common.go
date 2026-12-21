@@ -1,11 +1,15 @@
 package outbound
 
 import (
+	"context"
 	"errors"
 	"net"
 	"strconv"
 	"sync"
 )
+
+// TransportDialer opens a TCP stream to a hop through its preceding hop.
+type TransportDialer func(context.Context, string, string) (net.Conn, error)
 
 const (
 	networkTCP = "tcp"

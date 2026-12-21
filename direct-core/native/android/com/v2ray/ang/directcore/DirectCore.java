@@ -1,5 +1,7 @@
 package com.v2ray.ang.directcore;
 
+import java.nio.charset.StandardCharsets;
+
 /**
  * Independent JNI surface for the direct-core native module.
  *
@@ -12,6 +14,9 @@ package com.v2ray.ang.directcore;
  * VPN.
  */
 public final class DirectCore {
+    /** Serialized UTF-8 JSON size limit shared by start, preflight and explain. */
+    public static final int MAX_CONFIG_BYTES = 1024 * 1024;
+
     private DirectCore() {}
 
     static {
@@ -20,11 +25,13 @@ public final class DirectCore {
 
     private static native boolean nativeStart(String config, int tunFd);
 
-    private static native boolean nativeStartEngine(String json, int tunFd);
+    private static native boolean nativeStartEngine(byte[] jsonUtf8, int tunFd);
 
     private static native boolean nativeStartFile(String path, int tunFd);
 
     private static native boolean nativeStop();
+
+    private static native boolean nativePrepareReload(boolean enabled);
 
     private static native boolean nativeIsRunning();
 
@@ -35,6 +42,11 @@ public final class DirectCore {
     private static native String nativeGetDiagnostics();
 
     private static native String nativeValidateConfig(String config);
+
+    private static native String nativePreflight(byte[] jsonUtf8);
+
+    private static native String nativeExplain(byte[] jsonUtf8, String host, int port,
+            String network);
 
     private static native String nativeLastError();
 
@@ -51,7 +63,12 @@ public final class DirectCore {
 
     /** Starts the optional VLESS engine with strict v2 JSON. No Direct fallback. */
     public static boolean startEngine(String json, int tunFd) {
-        return nativeStartEngine(json, tunFd);
+        return startEngine(json == null ? null : json.getBytes(StandardCharsets.UTF_8), tunFd);
+    }
+
+    /** Starts using explicit standard UTF-8 JSON bytes; same byte limit as preflight. */
+    public static boolean startEngine(byte[] jsonUtf8, int tunFd) {
+        return nativeStartEngine(jsonUtf8, tunFd);
     }
 
     /** Starts the tunnel using a direct-v1 config file. */
@@ -62,6 +79,11 @@ public final class DirectCore {
     /** Stops and joins the tunnel worker; the caller still owns tunFd. */
     public static boolean stop() {
         return nativeStop();
+    }
+
+    /** Brackets a controlled network reload; ordinary stop does not retain DNS state. */
+    public static boolean prepareReload(boolean enabled) {
+        return nativePrepareReload(enabled);
     }
 
     public static boolean isRunning() {
@@ -98,6 +120,37 @@ public final class DirectCore {
     /** Returns null when valid, otherwise a strict parser error message. */
     public static String validateConfig(String config) {
         return nativeValidateConfig(config);
+    }
+
+    /**
+     * Compiles rules and policy symbols without a TUN descriptor, DNS resolution,
+     * dialing, or active-engine side effects. Returns a JSON envelope with status
+     * ready, pending_resolution (node endpoint not resolved yet), or error plus
+     * privacy-safe source id/line and rule-set statistics.
+     */
+    public static String preflight(String json) {
+        return preflight(json == null ? null : json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Preflight with explicit standard UTF-8 JSON bytes. */
+    public static String preflight(byte[] jsonUtf8) {
+        return nativePreflight(jsonUtf8);
+    }
+
+    /**
+     * Predicts the same route winner that Serve uses for a domain/IP, port and
+     * tcp/udp. Returns a JSON envelope with expected action, policy alias,
+     * redacted stable outbound id, rule source and version. This is a prediction,
+     * not an observed actual outbound.
+     */
+    public static String explain(String json, String host, int port, String network) {
+        return explain(json == null ? null : json.getBytes(StandardCharsets.UTF_8),
+                host, port, network);
+    }
+
+    /** Explain with explicit standard UTF-8 JSON bytes. */
+    public static String explain(byte[] jsonUtf8, String host, int port, String network) {
+        return nativeExplain(jsonUtf8, host, port, network);
     }
 
     public static String getLastError() {

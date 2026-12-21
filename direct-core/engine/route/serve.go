@@ -106,47 +106,39 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 		return e.serveDNSUDP(serveCtx, local)
 	}
 
-	var (
-		dest         destination
-		dialHost     string
-		isDomain     bool
-		preferV4     = true
-		directAddr   netip.Addr
-		haveDirectIP bool
-	)
-	if addr, err := netip.ParseAddr(host); err == nil {
-		if addr.Zone() != "" {
-			return errors.New("route: invalid target address")
+	dec, err := e.decideConnection(network, host, port)
+	if err != nil {
+		if errors.Is(err, errRejected) {
+			e.diag.incRoute(network, actionReject)
 		}
-		if addr.Is4In6() {
-			addr = addr.Unmap()
-		}
-		if slot, fakeSpace := fakeSlotFromAddr(addr); fakeSpace {
-			domain, ok := e.fake.lookupSlot(slot)
-			if !ok {
-				e.diag.incRoute(network, actionReject)
-				return errRejected
-			}
-			// FakeIP reverse always routes by domain, never by IP rules.
-			dest = e.matchDomainConn(domain, network, port)
-			dialHost = domain
-			isDomain = true
-			preferV4 = addr.Is4()
-		} else {
-			dest = e.matchIPConn(addr, network, port)
-			dialHost = addr.String()
-			directAddr = addr
-			haveDirectIP = true
-		}
-	} else {
-		name, err := normalizeDomain(host)
-		if err != nil {
-			return errors.New("route: invalid target host")
-		}
-		dest = e.matchDomainConn(name, network, port)
-		dialHost = name
-		isDomain = true
+		return err
 	}
+	if e.sniffing && network == "tcp" && (port == 80 || port == 443) && dec.haveDirectIP {
+		addr := dec.directAddr
+		if addr.IsGlobalUnicast() && !addr.IsPrivate() {
+			name, replay := sniffTCP(serveCtx, local, 150*time.Millisecond, 16*1024)
+			local = replay
+			if name != "" {
+				ipDecision := e.matchIPDecision(addr, network, port)
+				domainDecision := e.matchDomainDecision(name, network, port, false)
+				if domainDecision.order < ipDecision.order {
+					ipDecision = domainDecision
+				}
+				dec.dest, dec.source, dec.matched = ipDecision.dest, ipDecision.source, ipDecision.matched
+				// Sniffing is route-only. If a sniffed name disagrees with a
+				// DNS association, never dial the different cached name.
+				if dec.resolvedHost != name {
+					dec.resolvedHost = addr.String()
+				}
+			}
+		}
+	}
+	dest := dec.dest
+	dialHost := dec.resolvedHost
+	isDomain := dec.isDomain
+	preferV4 := dec.preferV4
+	directAddr := dec.directAddr
+	haveDirectIP := dec.haveDirectIP
 
 	var remote net.Conn
 	switch dest.kind {
@@ -209,6 +201,14 @@ func (e *Engine) Serve(ctx context.Context, network, target string, local net.Co
 		relayErr = relayTCP(serveCtx, local, remote, sess)
 	} else {
 		relayErr = relayUDP(serveCtx, local, remote, sess)
+	}
+	// Closing the engine may make relay I/O return EOF before the
+	// asynchronous context cancellation is observed. Never report that
+	// stopped connection as a successful relay.
+	if e.isClosed() {
+		relayErr = errClosed
+	} else if err := serveCtx.Err(); err != nil {
+		relayErr = err
 	}
 	if dest.kind == actionProxy {
 		e.diag.incProxyRelay(network, relayErr)
@@ -301,7 +301,7 @@ func (e *Engine) serveDNSTCP(ctx context.Context, local net.Conn) error {
 			return errors.New("route: truncated DNS TCP message")
 		}
 		e.diag.incDNSQuery("tcp")
-		resp, err := e.handleDNSQuery(msg)
+		resp, err := e.handleDNSQueryContext(ctx, msg)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -347,7 +347,7 @@ func (e *Engine) serveDNSUDP(ctx context.Context, local net.Conn) error {
 			return err
 		}
 		e.diag.incDNSQuery("udp")
-		resp, err := e.handleDNSQuery(buf[:n])
+		resp, err := e.handleDNSQueryContext(ctx, buf[:n])
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()

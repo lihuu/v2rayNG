@@ -63,4 +63,38 @@ class WifiGuardPolicyTest {
             WifiGuardPolicy.evaluate(true, true, setOf("Home"), true, null),
         )
     }
+    @Test
+    fun `homepage tap overrides paused wifi but running tap stops`() {
+        assertEquals(WifiGuardButtonAction.FORCE_START,
+            WifiGuardPolicy.buttonAction(isRunning = false, armed = true, paused = true))
+        assertEquals(WifiGuardButtonAction.STOP,
+            WifiGuardPolicy.buttonAction(isRunning = true, armed = true, paused = true))
+        assertEquals(WifiGuardButtonAction.STOP,
+            WifiGuardPolicy.buttonAction(isRunning = false, armed = true, paused = false))
+        assertEquals(WifiGuardButtonAction.START,
+            WifiGuardPolicy.buttonAction(isRunning = false, armed = false, paused = false))
+    }
+
+    @Test
+    fun `manual override survives same wifi callbacks and expires on network change`() {
+        val trusted = setOf("Home", "Office")
+        var override: String? = "Home"
+        override = WifiGuardPolicy.retainOverride(override, true, "Home")
+        assertEquals("Home", override)
+        assertEquals(WifiGuardDecision.RUN_PROXY,
+            WifiGuardPolicy.evaluate(true, true, trusted, true, "Home", override))
+        override = WifiGuardPolicy.retainOverride(override, true, null)
+        assertEquals("Home", override)
+        assertEquals(WifiGuardDecision.HOLD_UNKNOWN_SSID,
+            WifiGuardPolicy.evaluate(true, true, trusted, true, null, override))
+        assertNull(WifiGuardPolicy.retainOverride(override, true, "Office"))
+        override = WifiGuardPolicy.retainOverride(override, false, null)
+        assertNull(override)
+        assertEquals(WifiGuardDecision.PAUSE_ON_WIFI,
+            WifiGuardPolicy.evaluate(true, true, trusted, true, "Home", override))
+        assertEquals(WifiGuardDecision.PAUSE_ON_WIFI,
+            WifiGuardPolicy.evaluate(true, true, trusted, true, "Office", "Home"))
+        assertEquals(WifiGuardDecision.DISARMED,
+            WifiGuardPolicy.evaluate(true, false, trusted, true, "Home", "Home"))
+    }
 }

@@ -681,4 +681,11 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">وارد کردن قوانین سفارشی قدیمی</string>
+    <string name="direct_core_import_legacy_result">وارد شد: %1$d؛ رد شد: %2$d. برای اتصال بعدی ذخیره کنید.</string>
+    <string name="direct_core_import_legacy_error">وارد کردن قوانین قدیمی ناموفق بود. قوانین موجود حفظ شدند.</string>
+    <string name="direct_core_rule_conditions">شرایط تطبیق</string>
+    <string name="direct_core_rule_condition_help">در هر سطر یک شرط، مانند DOMAIN-SUFFIX,example.com. همه شرایط از خروجی این کارت استفاده می‌کنند.</string>
+    <string name="direct_core_rule_source_locked">شرایط منبع فقط خواندنی است. خروجی یا ترتیب را تغییر دهید یا پیش از این کارت قانون دستی اضافه کنید.</string>
+    <string name="direct_core_add_override_before">افزودن استثنا پیش از این قانون</string>
 </resources>

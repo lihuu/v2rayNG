@@ -40,10 +40,11 @@ const (
 )
 
 type testHandler struct {
-	banner   []byte
-	server   *testServer
-	destMu   sync.Mutex
-	destSeen []M.Socksaddr
+	banner    []byte
+	forwardTo string
+	server    *testServer
+	destMu    sync.Mutex
+	destSeen  []M.Socksaddr
 }
 
 func (h *testHandler) recordDestination(destination M.Socksaddr) {
@@ -62,6 +63,22 @@ func (h *testHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source
 		defer conn.Close()
 		if onClose != nil {
 			defer onClose(nil)
+		}
+		if h.forwardTo != "" {
+			if destination.String() != h.forwardTo {
+				return
+			}
+			upstream, err := (&net.Dialer{}).DialContext(ctx, "tcp", h.forwardTo)
+			if err != nil {
+				return
+			}
+			defer upstream.Close()
+			done := make(chan struct{})
+			go func() { _, _ = io.Copy(upstream, conn); _ = upstream.Close(); close(done) }()
+			_, _ = io.Copy(conn, upstream)
+			_ = conn.Close()
+			<-done
+			return
 		}
 		if len(h.banner) > 0 {
 			if _, err := conn.Write(h.banner); err != nil {
@@ -86,9 +103,33 @@ func (h *testHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketCo
 				packet.Release()
 				return
 			}
-			payload := make([]byte, 0, len(packet.Bytes())+4)
-			payload = append(payload, []byte("udp:")...)
-			payload = append(payload, packet.Bytes()...)
+			var payload []byte
+			if h.forwardTo != "" {
+				if destination.String() != h.forwardTo {
+					packet.Release()
+					return
+				}
+				upstream, err := (&net.Dialer{}).DialContext(ctx, "udp", h.forwardTo)
+				if err != nil {
+					packet.Release()
+					return
+				}
+				_ = upstream.SetDeadline(time.Now().Add(3 * time.Second))
+				_, err = upstream.Write(packet.Bytes())
+				if err == nil {
+					b := make([]byte, 65535)
+					n, e := upstream.Read(b)
+					err = e
+					payload = b[:n]
+				}
+				_ = upstream.Close()
+				if err != nil {
+					packet.Release()
+					return
+				}
+			} else {
+				payload = append([]byte("udp:"), packet.Bytes()...)
+			}
 			packet.Release()
 			if !packetDestination.IsValid() {
 				packetDestination = destination
@@ -155,6 +196,9 @@ func startFallbackTLSServer(t *testing.T, serverName string) net.Listener {
 }
 
 func newTestServer(t *testing.T, flow string, banner []byte) *testServer {
+	return newTestServerWithForward(t, flow, banner, "")
+}
+func newTestServerWithForward(t *testing.T, flow string, banner []byte, forwardTo string) *testServer {
 	t.Helper()
 	privateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -202,7 +246,7 @@ func newTestServer(t *testing.T, flow string, banner []byte) *testServer {
 		uuid:         testUUID,
 		flow:         flow,
 	}
-	handler := &testHandler{banner: banner, server: server}
+	handler := &testHandler{banner: banner, server: server, forwardTo: forwardTo}
 	server.handler = handler
 	service := vless.NewService[int](logger.NOP(), handler)
 	service.UpdateUsers([]int{0}, []string{testUUID}, []string{flow})

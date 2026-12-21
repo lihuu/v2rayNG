@@ -10,6 +10,22 @@ ABIS=${DIRECT_CORE_ABIS:-"armeabi-v7a arm64-v8a x86 x86_64"}
 OUT_DIR=${DIRECT_CORE_OUT:-"$NATIVE_DIR/build/android"}
 APP_PLATFORM=${APP_PLATFORM:-android-24}
 
+if [ -z "$ABIS" ]; then
+    echo "DIRECT_CORE_ABIS must list at least one ABI" >&2
+    exit 1
+fi
+seen=""
+for abi in $ABIS; do
+    case " armeabi-v7a arm64-v8a x86 x86_64 " in
+        *" $abi "*) ;;
+        *) echo "unsupported DIRECT_CORE_ABIS entry: $abi" >&2; exit 1 ;;
+    esac
+    case " $seen " in
+        *" $abi "*) echo "duplicate DIRECT_CORE_ABIS entry: $abi" >&2; exit 1 ;;
+    esac
+    seen="$seen $abi"
+done
+
 if [ ! -d "$NDK" ]; then
     echo "Android NDK not found: $NDK (set ANDROID_NDK_HOME)" >&2
     exit 1

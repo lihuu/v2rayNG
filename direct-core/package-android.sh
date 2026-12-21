@@ -9,6 +9,26 @@ src=${HEV_SRC:-"$base/../hev-socks5-tunnel"}
 : "${OUTPUT_DIR:?set OUTPUT_DIR to an absolute destination}"
 artifact=direct-core.aar
 if [[ ${WITH_ENGINE:-0} == 1 ]]; then artifact=direct-engine.aar; fi
+default_abis="armeabi-v7a arm64-v8a x86 x86_64"
+ABIS=${DIRECT_CORE_ABIS:-"$default_abis"}
+abi_list=()
+read -r -a abi_list <<< "$ABIS" || true
+if [[ ${#abi_list[@]} -eq 0 ]]; then
+    echo "DIRECT_CORE_ABIS must list at least one ABI" >&2
+    exit 1
+fi
+seen=" "
+for abi in "${abi_list[@]}"; do
+    case " armeabi-v7a arm64-v8a x86 x86_64 " in
+        *" $abi "*) ;;
+        *) echo "unsupported DIRECT_CORE_ABIS entry: $abi" >&2; exit 1 ;;
+    esac
+    case "$seen" in
+        *" $abi "*) echo "duplicate DIRECT_CORE_ABIS entry: $abi" >&2; exit 1 ;;
+    esac
+    seen="$seen$abi "
+done
+ABIS="${abi_list[*]}"
 [[ "$OUTPUT_DIR" == /* && ! -e "$OUTPUT_DIR/$artifact" ]]
 test "$(git -C "$src" rev-parse HEAD)" = 74a76b9eca60f34b72f333f8664d353a0c9adf20
 git -C "$src" diff --quiet HEAD --
@@ -21,14 +41,20 @@ javac --release 11 -cp "$ANDROID_JAR" -d "$tmp/classes" native/android/com/v2ray
 jar cf "$tmp/aar/classes.jar" -C "$tmp/classes" .
 printf '%s\n' '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.v2ray.ang.directcore"><uses-sdk android:minSdkVersion="24"/></manifest>' > "$tmp/aar/AndroidManifest.xml"
 echo '-keep class com.v2ray.ang.directcore.DirectCore { *; }' > "$tmp/aar/proguard.txt"
-HEV_SRC="$src" DIRECT_CORE_OUT="$tmp/native" DIRECT_CORE_ABIS="armeabi-v7a arm64-v8a x86 x86_64" \
+HEV_SRC="$src" DIRECT_CORE_OUT="$tmp/native" DIRECT_CORE_ABIS="$ABIS" \
     sh native/scripts/build-android.sh > "$tmp/ndk.log" || { tail -30 "$tmp/ndk.log"; exit 1; }
 cp -R "$tmp/native/libs" "$tmp/aar/jni"
 if [[ ${WITH_ENGINE:-0} == 1 ]]; then
-    bash engine/android.sh "$tmp/aar/jni"
+    DIRECT_CORE_ABIS="$ABIS" bash engine/android.sh "$tmp/aar/jni"
 fi
 cd "$tmp"
-for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+expected_abis=$(printf '%s\n' "${abi_list[@]}" | LC_ALL=C sort)
+actual_abis=$(find aar/jni -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | LC_ALL=C sort)
+if [[ "$expected_abis" != "$actual_abis" ]]; then
+    echo "built ABI directories do not match DIRECT_CORE_ABIS" >&2
+    exit 1
+fi
+for abi in "${abi_list[@]}"; do
     so="aar/jni/$abi/libdirectcore.so"
     file "$so"
     "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D "$so" | grep ' T JNI_OnLoad$'

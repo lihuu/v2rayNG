@@ -165,48 +165,82 @@ type logicalRule struct {
 	domains []domainMatcher
 	cidrs   []netip.Prefix
 	limit   matchLimit
+	source  ruleSource
 }
 
+// ruleSink builds immutable lookup indexes directly instead of holding an
+// expanded copy of all rules and rebuilding it into another representation.
+// Destinations are interned by complete value, including policy alias, so a
+// large set shares one immutable outbound/config rather than copying it.
 type ruleSink struct {
-	domainRules  []domainRule
-	ipRules      []ipRule
-	genericRules []genericRule
+	destinations  map[destination]*destination
+	domainExact   map[string][]orderedRule
+	domainSuffix  map[string][]orderedRule
+	domainOther   []domainRule
+	ipV4          map[netip.Prefix][]orderedRule
+	ipV6          map[netip.Prefix][]orderedRule
+	nativeIPRules []ipRule
+	genericRules  []genericRule
 }
 
-// appendLogical expands one logical rule into the domain/IP/generic indexes.
-// Domain and IP conditions in the same rule are ANDed. Because direct-core
-// targets carry either a domain or a literal address (never both), a rule that
-// requires both selectors cannot be satisfied without sniffing/resolution and
-// is retained only as a native-plan handoff entry.
+func (s *ruleSink) internDestination(d destination) *destination {
+	if s.destinations == nil {
+		s.destinations = make(map[destination]*destination)
+	}
+	if shared := s.destinations[d]; shared != nil {
+		return shared
+	}
+	s.destinations[d] = &d
+	return &d
+}
+
+// appendLogical preserves first-match order, source positions, and the native
+// handoff entry for rules requiring both a domain and an IP selector.
 func (s *ruleSink) appendLogical(lr logicalRule) {
+	dest := s.internDestination(lr.dest)
+	indexed := orderedRule{order: lr.order, dest: dest, limit: lr.limit, source: lr.source}
 	if len(lr.domains) == 0 && len(lr.cidrs) == 0 {
-		s.genericRules = append(s.genericRules, genericRule{
-			order: lr.order,
-			dest:  lr.dest,
-			limit: lr.limit,
-		})
+		s.genericRules = append(s.genericRules, genericRule{order: lr.order, dest: dest, limit: lr.limit, source: lr.source})
 		return
 	}
 	both := len(lr.domains) > 0 && len(lr.cidrs) > 0
-	for _, dm := range lr.domains {
-		s.domainRules = append(s.domainRules, domainRule{
-			suffix:  dm.suffix,
-			keyword: dm.keyword,
-			value:   dm.value,
-			re:      dm.re,
-			dest:    lr.dest,
-			order:   lr.order,
-			limit:   lr.limit,
-			never:   both,
-		})
+	if !both {
+		for _, dm := range lr.domains {
+			switch {
+			case dm.re != nil || dm.keyword:
+				s.domainOther = append(s.domainOther, domainRule{suffix: dm.suffix, keyword: dm.keyword, value: dm.value, re: dm.re, dest: dest, order: lr.order, limit: lr.limit, source: lr.source})
+			case dm.suffix:
+				if s.domainSuffix == nil {
+					s.domainSuffix = make(map[string][]orderedRule)
+				}
+				addStringRule(s.domainSuffix, dm.value, indexed)
+			default:
+				if s.domainExact == nil {
+					s.domainExact = make(map[string][]orderedRule)
+				}
+				addStringRule(s.domainExact, dm.value, indexed)
+			}
+		}
 	}
 	for _, prefix := range lr.cidrs {
-		s.ipRules = append(s.ipRules, ipRule{
-			prefix: prefix,
-			dest:   lr.dest,
-			order:  lr.order,
-			limit:  lr.limit,
-			never:  both,
-		})
+		// Native plan is capped independently; every later usable IP rule is
+		// still present in the Go lookup index.
+		if len(s.nativeIPRules) < MaxNativePlanLines-3 {
+			s.nativeIPRules = append(s.nativeIPRules, ipRule{prefix: prefix, dest: dest, order: lr.order, limit: lr.limit, never: both, source: lr.source})
+		}
+		if both {
+			continue
+		}
+		if prefix.Addr().Is4() {
+			if s.ipV4 == nil {
+				s.ipV4 = make(map[netip.Prefix][]orderedRule)
+			}
+			addPrefixRule(s.ipV4, prefix, indexed)
+		} else {
+			if s.ipV6 == nil {
+				s.ipV6 = make(map[netip.Prefix][]orderedRule)
+			}
+			addPrefixRule(s.ipV6, prefix, indexed)
+		}
 	}
 }

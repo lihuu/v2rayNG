@@ -65,9 +65,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
+import com.v2ray.ang.core.DirectCoreTestSelection
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.handler.MmkvManager
@@ -93,7 +96,7 @@ import com.v2ray.ang.ui.mobile.compose.emeraldSwitchColors
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.ui.mobile.main.MainAction
 import com.v2ray.ang.vm.MainViewModel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -142,13 +145,15 @@ fun MainScreen(
     // Session elapsed timer when connected
     var sessionStartElapsed by remember { mutableLongStateOf(0L) }
     var sessionSeconds by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(isRunning) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(isRunning, lifecycle) {
         if (isRunning) {
             if (sessionStartElapsed == 0L) sessionStartElapsed = SystemClock.elapsedRealtime()
-            while (true) {
-                sessionSeconds = ((SystemClock.elapsedRealtime() - sessionStartElapsed) / 1000L).coerceAtLeast(0L)
-                delay(1000L)
-            }
+            collectVisibleSessionSeconds(
+                lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
+                sessionStartElapsed,
+                SystemClock::elapsedRealtime,
+            ) { sessionSeconds = it }
         } else {
             sessionStartElapsed = 0L
             sessionSeconds = 0L
@@ -707,10 +712,12 @@ private fun NodesTabContent(
                 Surface(
                     shape = RoundedCornerShape(EmeraldRadii.pill),
                     color = em.primaryPill,
-                    modifier = Modifier.height(34.dp).clickable { onAction(MainAction.TestRealAllServers) },
+                    modifier = Modifier.height(34.dp).clickable {
+                        onAction(if (DirectCoreTestSelection.isAvailable()) MainAction.TestAllServers else MainAction.TestRealAllServers)
+                    },
                 ) {
                     Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                        Text("测速", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
+                        Text(if (DirectCoreTestSelection.isAvailable()) stringResource(R.string.direct_core_tcp_delay_short) else "测速", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
                     }
                 }
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1063,6 +1070,7 @@ private fun SettingsTabContent(
 ) {
     val em = LocalEmeraldPalette.current
     val context = LocalContext.current
+    val independent = BuildConfig.DIRECT_CORE_TEST_BUILD && BuildConfig.APPLICATION_ID == "com.v2ray.ang.directtest"
     val wifiGuardEnabled = remember(wifiGuardState) { WifiGuardService.isEnabled() }
     val wifiGuardCount = remember(wifiGuardState) { WifiGuardService.getConfiguredSsids().size }
     val wifiGuardMissingPerm = remember(wifiGuardState) {
@@ -1099,14 +1107,14 @@ private fun SettingsTabContent(
             )
         }
 
-        if (BuildConfig.DIRECT_CORE_TEST_BUILD &&
-            BuildConfig.APPLICATION_ID == "com.v2ray.ang.directtest"
-        ) {
-            SettingsSectionLabel(stringResource(R.string.title_direct_core_test))
+        // Normal rule mode no longer needs the blank-mode test controls.
+        // Retain a recovery entry only if an existing debug blank session is configured.
+        if (independent && DirectCoreTestSelection.isBlankRulesEnabled()) {
+            SettingsSectionLabel("诊断")
             SettingsCardGroup {
                 SettingsCardRow(
                     R.drawable.ic_source_code_24dp,
-                    stringResource(R.string.title_direct_core_test),
+                    "内核诊断",
                     null,
                     onClick = {
                         context.startActivity(
@@ -1137,14 +1145,15 @@ private fun SettingsTabContent(
                     Icon(painterResource(R.drawable.ic_logcat_24dp), null, tint = em.primaryText, modifier = Modifier.size(18.dp))
                 }
                 Spacer(modifier = Modifier.width(EmeraldSpacing.md))
-                Text("核心就绪 · 查看运行日志与诊断", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = em.textPrimary, modifier = Modifier.weight(1f))
+                Text("查看运行日志", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = em.textPrimary, modifier = Modifier.weight(1f))
                 Text("日志 ›", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
             }
         }
 
         SettingsSectionLabel("路由与代理")
         SettingsCardGroup {
-            SettingsCardRow(R.drawable.ic_routing_24dp, "分流策略与规则", policyOverview?.let { "${it.enabledRules} 条启用" }, onClick = { onNavigate(MainDestination.Routing) })
+            SettingsCardRow(R.drawable.ic_routing_24dp, "分流策略与规则", if (independent) null else policyOverview?.let { "${it.enabledRules} 条启用" }, onClick = { onNavigate(MainDestination.Routing) })
+            if (!independent) {
             SettingsCardDivider()
             SettingsCardRow(R.drawable.ic_rule_sub_24dp, "规则集订阅", policyOverview?.let { "${it.subscriptionCount} 个订阅" }, onClick = onOpenRuleSubs)
             SettingsCardDivider()
@@ -1158,6 +1167,7 @@ private fun SettingsTabContent(
             )
             SettingsCardDivider()
             SettingsCardRow(R.drawable.ic_per_apps_24dp, "分应用代理", null, onClick = { onNavigate(MainDestination.PerAppProxy) })
+            }
         }
 
         SettingsSectionLabel("连接与外观")
@@ -1169,7 +1179,7 @@ private fun SettingsTabContent(
                 onClick = { context.startActivity(Intent(context, WifiGuardActivity::class.java)) },
             )
             SettingsCardDivider()
-            SettingsCardRow(R.drawable.ic_settings_24dp, "核心、DNS 与主题设置", null, onClick = { onNavigate(MainDestination.Settings) })
+            SettingsCardRow(R.drawable.ic_settings_24dp, if (independent) "VPN 与外观设置" else "核心、DNS 与主题设置", null, onClick = { onNavigate(MainDestination.Settings) })
             SettingsCardDivider()
             Row(
                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 14.dp),
@@ -1193,13 +1203,17 @@ private fun SettingsTabContent(
 
         SettingsSectionLabel("工具与系统")
         SettingsCardGroup {
-            SettingsCardRow(R.drawable.ic_file_24dp, "Geo 资源文件", null, onClick = { onNavigate(MainDestination.UserAssets) })
-            SettingsCardDivider()
+            if (!independent) {
+                SettingsCardRow(R.drawable.ic_file_24dp, "Geo 资源文件", null, onClick = { onNavigate(MainDestination.UserAssets) })
+                SettingsCardDivider()
+            }
             SettingsCardRow(R.drawable.ic_restore_24dp, "备份与恢复", null, onClick = { onNavigate(MainDestination.BackupRestore) })
-            SettingsCardDivider()
-            SettingsCardRow(R.drawable.ic_check_update_24dp, "检查更新", null, onClick = { onNavigate(MainDestination.CheckUpdate) })
-            SettingsCardDivider()
-            SettingsCardRow(R.drawable.ic_about_24dp, "关于 v2rayNG", null, onClick = { onNavigate(MainDestination.About) })
+            if (!independent) {
+                SettingsCardDivider()
+                SettingsCardRow(R.drawable.ic_check_update_24dp, "检查更新", null, onClick = { onNavigate(MainDestination.CheckUpdate) })
+                SettingsCardDivider()
+                SettingsCardRow(R.drawable.ic_about_24dp, "关于 v2rayNG", null, onClick = { onNavigate(MainDestination.About) })
+            }
         }
         Spacer(modifier = Modifier.height(16.dp))
     }

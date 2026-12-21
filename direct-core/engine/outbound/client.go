@@ -24,8 +24,17 @@ const HandshakeTimeout = 10 * time.Second
 // Domain names in target are sent to the proxy unchanged and are never resolved
 // locally.
 func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, error) {
+	return DialVia(ctx, cfg, network, target, nil)
+}
+
+// DialVia negotiates the hop over an explicitly supplied transport. A chained
+// hop must never fall back to a direct physical socket.
+func DialVia(ctx context.Context, cfg Config, network, target string, transport TransportDialer) (net.Conn, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, wrapStage("config", err)
+	}
+	if cfg.Protocol == "shadowsocks" {
+		return dialShadowsocks(ctx, cfg, network, target, transport)
 	}
 	if err := validateNetwork(network); err != nil {
 		return nil, wrapStage("target", err)
@@ -51,48 +60,16 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 	dialCtx, cancel = context.WithTimeout(dialCtx, HandshakeTimeout)
 	defer cancel()
 
-	serverAddr := net.JoinHostPort(cfg.Server, strconv.Itoa(cfg.Port))
-	rawConn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", serverAddr)
+	tlsConn, err := dialRealityTransport(dialCtx, cfg, transport)
 	if err != nil {
-		return nil, wrapStage("network", err)
+		return nil, err
 	}
 	closed := false
 	defer func() {
 		if !closed {
-			_ = rawConn.Close()
+			_ = tlsConn.Close()
 		}
 	}()
-
-	if deadline, ok := dialCtx.Deadline(); ok {
-		_ = rawConn.SetDeadline(deadline)
-	}
-
-	tlsConfig, err := tls.NewClientWithOptions(tls.ClientOptions{
-		Context:       dialCtx,
-		Logger:        logger.NOP(),
-		ServerAddress: cfg.Server,
-		Options: option.OutboundTLSOptions{
-			Enabled:    true,
-			ServerName: cfg.ServerName,
-			UTLS: &option.OutboundUTLSOptions{
-				Enabled:     true,
-				Fingerprint: effectiveFingerprint(cfg.Fingerprint),
-			},
-			Reality: &option.OutboundRealityOptions{
-				Enabled:   true,
-				PublicKey: cfg.PublicKey,
-				ShortID:   cfg.ShortID,
-			},
-		},
-	})
-	if err != nil {
-		return nil, wrapStage("config", errOutboundConfig)
-	}
-
-	tlsConn, err := tls.ClientHandshake(dialCtx, rawConn, tlsConfig)
-	if err != nil {
-		return nil, wrapStage("tls", err)
-	}
 
 	client, err := vless.NewClient(cfg.UUID, cfg.Flow, logger.NOP())
 	if err != nil {
@@ -126,4 +103,97 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 	default:
 		return nil, errTargetNetwork
 	}
+}
+
+// DialMuxTransport negotiates one underlying REALITY connection for a plain
+// VLESS Mux.cool carrier. Ordinary Vision TCP must never use this path.
+func DialMuxTransport(ctx context.Context, cfg Config) (net.Conn, error) {
+	return DialMuxTransportVia(ctx, cfg, nil)
+}
+
+func DialMuxTransportVia(ctx context.Context, cfg Config, transport TransportDialer) (net.Conn, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, wrapStage("config", err)
+	}
+	if cfg.Flow != "" || cfg.Protocol == "shadowsocks" {
+		return nil, wrapStage("config", errOutboundConfig)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, HandshakeTimeout)
+	defer cancel()
+	conn, err := dialRealityTransport(ctx, cfg, transport)
+	if err != nil {
+		return nil, err
+	}
+	if err = conn.SetDeadline(time.Time{}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func dialRealityTransport(ctx context.Context, cfg Config, transport TransportDialer) (net.Conn, error) {
+	serverAddr := net.JoinHostPort(cfg.Server, strconv.Itoa(cfg.Port))
+	if transport == nil {
+		if cfg.Via != "" {
+			return nil, wrapStage("config", errOutboundConfig)
+		}
+		transport = (&net.Dialer{}).DialContext
+	}
+	rawConn, err := transport(ctx, "tcp", serverAddr)
+	if err != nil || rawConn == nil {
+		if err == nil {
+			err = errOutboundConfig
+		}
+		if rawConn != nil {
+			_ = rawConn.Close()
+		}
+		return nil, wrapStage("network", err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = rawConn.Close()
+		}
+	}()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = rawConn.SetDeadline(deadline)
+	}
+
+	tlsConfig, err := tls.NewClientWithOptions(tls.ClientOptions{
+		Context:       ctx,
+		Logger:        logger.NOP(),
+		ServerAddress: cfg.Server,
+		Options: option.OutboundTLSOptions{
+			Enabled:    true,
+			ServerName: cfg.ServerName,
+			UTLS: &option.OutboundUTLSOptions{
+				Enabled:     true,
+				Fingerprint: effectiveFingerprint(cfg.Fingerprint),
+			},
+			Reality: &option.OutboundRealityOptions{
+				Enabled:   true,
+				PublicKey: cfg.PublicKey,
+				ShortID:   cfg.ShortID,
+			},
+		},
+	})
+	if err != nil {
+		return nil, wrapStage("config", errOutboundConfig)
+	}
+
+	fragmentConn, err := WrapInitialTLSFragments(ctx, rawConn, cfg.FragmentEnabled, 0)
+	if err != nil {
+		return nil, wrapStage("config", err)
+	}
+	tlsConn, err := tls.ClientHandshake(ctx, fragmentConn, tlsConfig)
+	if err != nil {
+		return nil, wrapStage("tls", err)
+	}
+
+	closed = true
+	return tlsConn, nil
 }

@@ -28,6 +28,10 @@ int direct_core_is_running (void);
 void direct_core_get_stats (int64_t out[DIRECT_CORE_STATS_COUNT]);
 int direct_core_set_diagnostics_enabled (int enabled);
 int direct_core_get_diagnostics (char *buf, size_t len);
+int direct_core_preflight (const char *json, char *out, size_t out_len);
+int direct_core_explain (const char *json, const char *host,
+                         const char *network, int port, char *out,
+                         size_t out_len);
 void direct_core_last_error (char *err, size_t err_len);
 void direct_core_set_error (const char *msg);
 

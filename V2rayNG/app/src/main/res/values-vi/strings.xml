@@ -679,4 +679,11 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">Nhập quy tắc tùy chỉnh cũ</string>
+    <string name="direct_core_import_legacy_result">Đã nhập: %1$d; bỏ qua: %2$d. Lưu để áp dụng khi kết nối lần sau.</string>
+    <string name="direct_core_import_legacy_error">Không thể nhập quy tắc cũ. Các quy tắc hiện có được giữ nguyên.</string>
+    <string name="direct_core_rule_conditions">Điều kiện khớp</string>
+    <string name="direct_core_rule_condition_help">Mỗi dòng một điều kiện, ví dụ DOMAIN-SUFFIX,example.com. Tất cả điều kiện dùng đầu ra của thẻ này.</string>
+    <string name="direct_core_rule_source_locked">Điều kiện nguồn chỉ đọc. Đổi đầu ra, thứ tự hoặc thêm quy tắc thủ công trước thẻ.</string>
+    <string name="direct_core_add_override_before">Thêm ngoại lệ trước quy tắc này</string>
 </resources>

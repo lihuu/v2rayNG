@@ -2,6 +2,7 @@ package com.v2ray.ang.core
 
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.directcore.DirectCore
+import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.handler.MmkvManager
 import java.util.concurrent.atomic.AtomicReference
 
@@ -14,8 +15,8 @@ import java.util.concurrent.atomic.AtomicReference
  * verification and a stable, explicit user-facing selection path.
  */
 internal enum class DirectCoreGateMode {
-    COMPAT_RULES,
     BLANK_RULES,
+    RULE_TEXT,
 }
 
 internal object DirectCoreExperimentalGate {
@@ -23,7 +24,7 @@ internal object DirectCoreExperimentalGate {
 
     private val state = AtomicReference<State?>(null)
 
-    fun optIn(guid: String, mode: DirectCoreGateMode = DirectCoreGateMode.COMPAT_RULES) {
+    fun optIn(guid: String, mode: DirectCoreGateMode = DirectCoreGateMode.BLANK_RULES) {
         require(guid.isNotBlank()) { "profile guid is required" }
         state.set(State(guid.trim(), mode))
     }
@@ -49,13 +50,12 @@ internal object DirectCoreExperimentalGate {
 
 internal enum class DirectCoreTestMode {
     OFF,
-    COMPAT_RULES,
     BLANK_RULES,
+    RULE_TEXT,
 }
 
 internal object DirectCoreTestSelection {
     const val DIRECT_TEST_PACKAGE = "com.v2ray.ang.directtest"
-    private const val PREF_ARMED = "pref_direct_core_test_armed"
     private const val PREF_BLANK_RULES = "pref_direct_core_test_blank_rules"
     private const val PREF_DIAGNOSTICS = "pref_direct_core_test_diagnostics"
 
@@ -65,24 +65,9 @@ internal object DirectCoreTestSelection {
     fun isAvailable(): Boolean =
         isDirectTestBuild(BuildConfig.DIRECT_CORE_TEST_BUILD, BuildConfig.APPLICATION_ID)
 
-    fun isArmed(): Boolean {
-        if (!isAvailable()) return false
-        return try {
-            MmkvManager.decodeSettingsBool(PREF_ARMED, false)
-        } catch (_: RuntimeException) {
-            // Fail closed: an unavailable settings store must never arm the test gate.
-            false
-        }
-    }
-
-    fun setArmed(armed: Boolean) {
-        if (!isAvailable()) return
-        MmkvManager.encodeSettings(PREF_ARMED, armed)
-    }
-
     /**
-     * The independent blank-rules mode has its own explicitly confirmed switch. It must never be
-     * derived from the legacy compat-mode armed flag.
+     * The independent blank-rules mode has its own explicitly confirmed switch. The legacy
+     * compat-rules armed flag is intentionally ignored: directtest never falls back to it.
      */
     fun isBlankRulesEnabled(): Boolean {
         if (!isAvailable()) return false
@@ -121,35 +106,35 @@ internal object DirectCoreTestSelection {
 
     fun resolveTestOptIn(
         isAvailable: Boolean,
-        armed: Boolean,
+        independentEnabled: Boolean,
         selectedGuid: String?,
     ): String? {
-        if (!isAvailable || !armed) return null
+        if (!isAvailable || !independentEnabled) return null
         return selectedGuid?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     fun resolveTestMode(
         isAvailable: Boolean,
-        legacyArmed: Boolean,
         blankRulesEnabled: Boolean,
         selectedGuid: String?,
+        hasRuleCandidate: Boolean = false,
     ): DirectCoreTestMode {
         if (!isAvailable) return DirectCoreTestMode.OFF
-        val guid = selectedGuid?.trim().orEmpty()
-        if (guid.isEmpty()) return DirectCoreTestMode.OFF
-        return when {
-            blankRulesEnabled -> DirectCoreTestMode.BLANK_RULES
-            legacyArmed -> DirectCoreTestMode.COMPAT_RULES
-            else -> DirectCoreTestMode.OFF
+        if (blankRulesEnabled) {
+            val guid = selectedGuid?.trim().orEmpty()
+            if (guid.isEmpty()) return DirectCoreTestMode.OFF
+            return DirectCoreTestMode.BLANK_RULES
         }
+        if (hasRuleCandidate) return DirectCoreTestMode.RULE_TEXT
+        return DirectCoreTestMode.OFF
     }
 
-    fun applyToServiceGate(selectedGuid: String?): Boolean {
+    fun applyToServiceGate(selectedGuid: String?, hasRuleCandidate: Boolean = false): Boolean {
         val mode = resolveTestMode(
             isAvailable = isAvailable(),
-            legacyArmed = isArmed(),
             blankRulesEnabled = isBlankRulesEnabled(),
             selectedGuid = selectedGuid,
+            hasRuleCandidate = hasRuleCandidate,
         )
         val guid = selectedGuid?.trim().orEmpty()
         return when (mode) {
@@ -158,13 +143,16 @@ internal object DirectCoreTestSelection {
                 false
             }
 
-            DirectCoreTestMode.COMPAT_RULES -> {
-                DirectCoreExperimentalGate.optIn(guid, DirectCoreGateMode.COMPAT_RULES)
+            DirectCoreTestMode.BLANK_RULES -> {
+                DirectCoreExperimentalGate.optIn(guid, DirectCoreGateMode.BLANK_RULES)
                 true
             }
 
-            DirectCoreTestMode.BLANK_RULES -> {
-                DirectCoreExperimentalGate.optIn(guid, DirectCoreGateMode.BLANK_RULES)
+            DirectCoreTestMode.RULE_TEXT -> {
+                DirectCoreExperimentalGate.optIn(
+                    guid.ifEmpty { "rule-snapshot" },
+                    DirectCoreGateMode.RULE_TEXT,
+                )
                 true
             }
         }
@@ -175,10 +163,25 @@ internal object DirectCoreTestSelection {
     }
 }
 
+internal data class DirectCoreSessionSnapshot(
+    val guid: String,
+    val profile: ProfileItem,
+    val mode: DirectCoreGateMode,
+    val mtu: Int,
+    val dnsUpstream: String,
+    val version: Long,
+    val ruleSnapshot: DirectCoreRuleSnapshot? = null,
+    val boundProfiles: Map<String, ProfileItem> = emptyMap(),
+    // In-memory, immutable materialization manifest for this first activation only.
+    val preparedRuleSetFiles: List<DirectCoreRuleSetFile>? = null,
+)
+
 internal interface DirectCoreRuntime {
     fun startEngine(configJson: String, tunFd: Int): Boolean
 
     fun stop(): Boolean
+
+    fun prepareReload(enabled: Boolean): Boolean = true
 
     fun isRunning(): Boolean
 
@@ -221,6 +224,14 @@ internal object AndroidDirectCoreRuntime : DirectCoreRuntime {
             linkError = "direct-core native call failed"
             false
         }
+    }
+
+    override fun prepareReload(enabled: Boolean): Boolean = try {
+        DirectCore.prepareReload(enabled)
+    } catch (_: LinkageError) {
+        false
+    } catch (_: RuntimeException) {
+        false
     }
 
     override fun isRunning(): Boolean {
@@ -283,7 +294,7 @@ internal class DirectCoreBackendController(
 
     fun start(configJson: String, tunFd: Int): DirectCoreStartResult = synchronized(lock) {
         if (active) return DirectCoreStartResult.Failure("direct-core: backend already active")
-        if (runtime.isRunning()) {
+        if (runtimeRunning()) {
             return DirectCoreStartResult.Failure("direct-core: native engine already running")
         }
         if (tunFd < 0) return DirectCoreStartResult.Failure("direct-core: invalid TUN descriptor")
@@ -301,7 +312,7 @@ internal class DirectCoreBackendController(
             runtime.setDiagnosticsEnabled(false)
             return DirectCoreStartResult.Failure(formatStartError(runtime.lastError()))
         }
-        if (!runtime.isRunning()) {
+        if (!runtimeRunning()) {
             try {
                 runtime.stop()
             } catch (_: Exception) {
@@ -316,7 +327,7 @@ internal class DirectCoreBackendController(
     }
 
     fun stop(): Boolean = synchronized(lock) {
-        if (!active) return true
+        if (!active && !runtimeRunning()) return true
         val stopped = try {
             runtime.stop()
         } catch (_: Exception) {
@@ -324,15 +335,30 @@ internal class DirectCoreBackendController(
         } catch (_: LinkageError) {
             false
         }
+        val stillRunning = runtimeRunning()
         diagnosticsRequested = false
         runtime.setDiagnosticsEnabled(false)
         active = false
-        stopped
+        stopped && !stillRunning
+    }
+
+    fun prepareReload(enabled: Boolean): Boolean = synchronized(lock) {
+        try { runtime.prepareReload(enabled) } catch (_: Exception) { false } catch (_: LinkageError) { false }
     }
 
     fun isActive(): Boolean = synchronized(lock) { active }
 
-    fun isRunning(): Boolean = synchronized(lock) { active && runtime.isRunning() }
+    fun isRunning(): Boolean = synchronized(lock) { active && runtimeRunning() }
+
+    internal fun isNativeRunning(): Boolean = synchronized(lock) { runtimeRunning() }
+
+    private fun runtimeRunning(): Boolean = try {
+        runtime.isRunning()
+    } catch (_: Exception) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
 
     fun setDiagnosticsEnabled(enabled: Boolean) = synchronized(lock) {
         diagnosticsRequested = enabled
@@ -349,5 +375,115 @@ internal class DirectCoreBackendController(
             .trim()
             .take(160)
         return if (cleaned.isEmpty()) "direct-core: start failed" else "direct-core: $cleaned"
+    }
+}
+
+/**
+ * Owns one independent directtest session. The session snapshot is captured once at start and
+ * reused for reloads/retries so later selection or settings changes cannot drift into legacy rules.
+ */
+internal class DirectCoreIndependentController(
+    private val backend: DirectCoreBackendController,
+) {
+    private val lock = Any()
+    private var activeSnapshot: DirectCoreSessionSnapshot? = null
+
+    fun activeSnapshot(): DirectCoreSessionSnapshot? = synchronized(lock) { activeSnapshot }
+
+    fun isOwned(): Boolean = synchronized(lock) {
+        activeSnapshot != null || backend.isActive() || backend.isNativeRunning()
+    }
+
+    fun isRunning(): Boolean = synchronized(lock) { backend.isRunning() }
+
+    fun isActive(): Boolean = synchronized(lock) { backend.isActive() }
+
+    fun diagnostics(): String = synchronized(lock) {
+        if (activeSnapshot == null) "" else backend.diagnostics()
+    }
+
+    fun start(
+        snapshot: DirectCoreSessionSnapshot,
+        tunFd: Int,
+        diagnosticsEnabled: Boolean,
+        buildConfig: (DirectCoreSessionSnapshot) -> DirectCoreProfileMapper.Result,
+    ): DirectCoreStartResult = synchronized(lock) {
+        if (snapshot.mode != DirectCoreGateMode.BLANK_RULES &&
+            snapshot.mode != DirectCoreGateMode.RULE_TEXT
+        ) {
+            return DirectCoreStartResult.Failure("direct-core: independent test mode is required")
+        }
+        if (activeSnapshot != null || backend.isActive() || backend.isNativeRunning()) {
+            return DirectCoreStartResult.Failure("direct-core: session already active")
+        }
+        if (tunFd < 0) return DirectCoreStartResult.Failure("direct-core: invalid TUN descriptor")
+        val built = try {
+            buildConfig(snapshot)
+        } catch (_: Exception) {
+            DirectCoreProfileMapper.failure("direct-core: configuration failed")
+        } catch (_: LinkageError) {
+            DirectCoreProfileMapper.failure("direct-core: configuration failed")
+        }
+        val json = when (built) {
+            is DirectCoreProfileMapper.Result.Success -> built.json
+            is DirectCoreProfileMapper.Result.Failure -> return DirectCoreStartResult.Failure(built.message)
+        }
+        backend.setDiagnosticsEnabled(diagnosticsEnabled)
+        val result = backend.start(json, tunFd)
+        if (result is DirectCoreStartResult.Failure) return result
+        activeSnapshot = snapshot
+        DirectCoreStartResult.Success()
+    }
+
+    fun reload(
+        tunFd: Int,
+        diagnosticsEnabled: Boolean,
+        buildConfig: (DirectCoreSessionSnapshot) -> DirectCoreProfileMapper.Result,
+    ): DirectCoreStartResult = synchronized(lock) {
+        val snapshot = activeSnapshot
+            ?: return DirectCoreStartResult.Failure("direct-core: no active independent session")
+        if (snapshot.mode != DirectCoreGateMode.BLANK_RULES &&
+            snapshot.mode != DirectCoreGateMode.RULE_TEXT
+        ) {
+            return DirectCoreStartResult.Failure("direct-core: independent test mode is required")
+        }
+        if (tunFd < 0) return DirectCoreStartResult.Failure("direct-core: invalid TUN descriptor")
+        // Build the candidate before stopping the active engine so a validation failure leaves it up.
+        val built = try {
+            buildConfig(snapshot)
+        } catch (_: Exception) {
+            DirectCoreProfileMapper.failure("direct-core: configuration failed")
+        } catch (_: LinkageError) {
+            DirectCoreProfileMapper.failure("direct-core: configuration failed")
+        }
+        val json = when (built) {
+            is DirectCoreProfileMapper.Result.Success -> built.json
+            is DirectCoreProfileMapper.Result.Failure -> return DirectCoreStartResult.Failure(built.message)
+        }
+        if (!backend.prepareReload(true)) {
+            return DirectCoreStartResult.Failure("direct-core: cannot preserve FakeIP during reload")
+        }
+        try {
+            if (!backend.stop()) {
+                return DirectCoreStartResult.Failure("direct-core: stop failed during reload")
+            }
+            backend.setDiagnosticsEnabled(diagnosticsEnabled)
+            val result = backend.start(json, tunFd)
+            if (result is DirectCoreStartResult.Failure) {
+                activeSnapshot = null
+                return result
+            }
+            DirectCoreStartResult.Success()
+        } finally {
+            // A failed stop/start must never leave a handover for a later manual session.
+            backend.prepareReload(false)
+        }
+    }
+
+    fun stop(): Boolean = synchronized(lock) {
+        if (activeSnapshot == null && !backend.isActive() && !backend.isNativeRunning()) return true
+        val stopped = backend.stop()
+        if (stopped) activeSnapshot = null
+        stopped
     }
 }

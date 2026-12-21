@@ -16,7 +16,13 @@ import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.contracts.Tun2SocksControl
+import com.v2ray.ang.core.AndroidDirectCoreNodeRepository
 import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.core.DirectCoreConfigPlanner
+import com.v2ray.ang.core.DirectCoreProfileMapper
+import com.v2ray.ang.core.DirectCoreRulesRepository
+import com.v2ray.ang.core.DirectCoreSessionSnapshot
+import com.v2ray.ang.core.DirectCoreSnapshotResult
 import com.v2ray.ang.core.DirectCoreTestSelection
 import com.v2ray.ang.directcore.DirectCoreVpn
 import com.v2ray.ang.handler.AppLocaleManager
@@ -32,8 +38,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 @SuppressLint("VpnServicePolicy")
 class CoreVpnService : VpnService(), ServiceControl {
     private lateinit var mInterface: ParcelFileDescriptor
+    private var vpnInterfaceOpen = false
     private var directCoreInterface = false
     private var directCoreMode = false
+    private var directSnapshot: DirectCoreSessionSnapshot? = null
     private var isRunning = false
     private var tun2SocksService: Tun2SocksControl? = null
     private val isStartingLock = AtomicBoolean(false)
@@ -59,6 +67,28 @@ class CoreVpnService : VpnService(), ServiceControl {
     override fun onDestroy() {
         super.onDestroy()
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service destroyed")
+
+        if (DirectCoreTestSelection.isAvailable()) {
+            if (isRunning || vpnInterfaceOpen) {
+                val stopped = CoreServiceManager.stopCoreLoop(notify = false)
+                if (stopped) {
+                    if (::mInterface.isInitialized && vpnInterfaceOpen) {
+                        closeVpnInterface()
+                        LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
+                    }
+                } else {
+                    // Do not close the TUN fd while native stop is unconfirmed.
+                    LogUtil.e(
+                        AppConfig.TAG,
+                        "StartCore-VPN: independent direct-core stop failed mode=VPN phase=onDestroy; interface retained"
+                    )
+                }
+            }
+            DirectCoreTestSelection.clearServiceGate()
+            unlockStart()
+            NotificationManager.cancelNotification()
+            return
+        }
 
         // Ensure VPN interface is properly closed when the service is destroyed without
         // going through stopAllService() (e.g. when killed unexpectedly). isRunning is
@@ -91,7 +121,12 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "start_command")
         NotificationManager.ensureForeground()
+        if (DirectCoreTestSelection.isAvailable()) {
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "foreground_ready")
+            return handleIndependentTestStart(intent)
+        }
         if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
             // The explicit local test selection lives in this package's settings. Apply it to the
             // process-local Gate here, in the VPN service process, before choosing the VPN mode.
@@ -119,6 +154,94 @@ class CoreVpnService : VpnService(), ServiceControl {
         return START_STICKY
     }
 
+    private fun handleIndependentTestStart(intent: Intent?): Int {
+        val isSystemVpnStart = intent == null || intent.action == SERVICE_INTERFACE
+        if (isSystemVpnStart) {
+            unlockStart()
+        }
+        if (isRunning && ::mInterface.isInitialized && directSnapshot != null) {
+            LogUtil.i(AppConfig.TAG, "StartCore-VPN: independent session already running; duplicate start ignored")
+            return START_STICKY
+        }
+        if (!tryLockStart()) {
+            LogUtil.w(AppConfig.TAG, "StartCore-VPN: independent start already in progress")
+            return START_STICKY
+        }
+        val blankMode = DirectCoreTestSelection.isBlankRulesEnabled()
+        val snapshotResult = if (blankMode) {
+            val selectedGuid = MmkvManager.getSelectServer()
+            val enabled = DirectCoreTestSelection.applyToServiceGate(selectedGuid)
+            if (!enabled) {
+                LogUtil.e(
+                    AppConfig.TAG,
+                    "StartCore-VPN: independent test mode is not explicitly enabled or no profile selected mode=VPN phase=start"
+                )
+                DirectCoreTestSelection.clearServiceGate()
+                unlockStart()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            val mtu = SettingsManager.getVpnMtu()
+            val dnsUpstream = SettingsManager.getDomesticDnsServers()
+                .firstNotNullOfOrNull { DirectCoreProfileMapper.normalizeUpstreamOrNull(it) }
+                .orEmpty()
+            DirectCoreConfigPlanner.createIndependentSnapshot(
+                isDirectTestAvailable = DirectCoreTestSelection.isAvailable(),
+                independentEnabled = enabled,
+                selectedGuid = selectedGuid,
+                loadProfile = { guid -> MmkvManager.decodeServerConfig(guid) },
+                mtu = mtu,
+                dnsUpstream = dnsUpstream,
+                version = CoreServiceManager.nextDirectSnapshotVersion(),
+            )
+        } else {
+            val candidate = DirectCoreRulesRepository().load().activationCandidate()
+            if (candidate == null) {
+                LogUtil.e(
+                    AppConfig.TAG,
+                    "StartCore-VPN: no queued or last successful independent rule snapshot mode=VPN phase=start"
+                )
+                DirectCoreTestSelection.clearServiceGate()
+                unlockStart()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            DirectCoreConfigPlanner.prepareRuleSession(
+                ruleSnapshot = candidate,
+                repository = AndroidDirectCoreNodeRepository,
+            )
+        }
+        val snapshot = when (snapshotResult) {
+            is DirectCoreSnapshotResult.Success -> snapshotResult.snapshot
+            is DirectCoreSnapshotResult.Failure -> {
+                LogUtil.e(
+                    AppConfig.TAG,
+                    "StartCore-VPN: ${snapshotResult.message} mode=VPN phase=start"
+                )
+                if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
+                    android.util.Log.e("DirectCoreTest", snapshotResult.message)
+                }
+                DirectCoreTestSelection.clearServiceGate()
+                unlockStart()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
+        directSnapshot = snapshot
+        if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "candidate_ready")
+        LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received, independent test start")
+        if (!setupVpnService()) {
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: independent VPN setup failed mode=VPN phase=start")
+            directSnapshot = null
+            DirectCoreTestSelection.clearServiceGate()
+            unlockStart()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startService()
+        return if (isRunning) START_STICKY else START_NOT_STICKY
+    }
+
     override fun getService(): Service {
         return this
     }
@@ -126,6 +249,24 @@ class CoreVpnService : VpnService(), ServiceControl {
     override fun startService() {
         if (!::mInterface.isInitialized) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Interface not initialized")
+            return
+        }
+        if (DirectCoreTestSelection.isAvailable()) {
+            val snapshot = directSnapshot
+            if (snapshot == null) {
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: independent snapshot missing mode=VPN phase=start")
+                stopAllService()
+                return
+            }
+            if (!CoreServiceManager.startCoreLoopForSession(
+                    mInterface,
+                    directSnapshot = snapshot,
+                )
+            ) {
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start independent core loop")
+                stopAllService()
+            }
+            // Independent direct-core never starts legacy tun2socks or Root LAN sharing.
             return
         }
         if (!CoreServiceManager.startCoreLoop(mInterface, directCoreMode)) {
@@ -181,6 +322,9 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @return True if the VPN service was configured successfully, false otherwise.
      */
     private fun configureVpnService(): Boolean {
+        if (DirectCoreTestSelection.isAvailable()) {
+            return configureIndependentVpnService()
+        }
         val builder = Builder()
         directCoreMode = false
         val experimentalDirectCore = CoreServiceManager.isDirectCoreExperimentalOptedIn()
@@ -233,6 +377,7 @@ class CoreVpnService : VpnService(), ServiceControl {
                 return false
             }
             mInterface = established
+            vpnInterfaceOpen = true
             directCoreInterface = experimentalDirectCore
             if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCoreTest", "VPN interface established: experimental=$experimentalDirectCore")
             isRunning = true
@@ -243,6 +388,66 @@ class CoreVpnService : VpnService(), ServiceControl {
             stopAllService()
         }
         return false
+    }
+
+    private fun configureIndependentVpnService(): Boolean {
+        val snapshot = directSnapshot
+        if (snapshot == null) {
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: independent snapshot missing mode=VPN phase=configure")
+            return false
+        }
+        // Independent rule ordering is authoritative, including private addresses.
+        // No hidden OS bypass based on whether the saved text matches a shipped preset.
+        val plan = when (val result = DirectCoreVpnPolicy.independentInterfacePlan(snapshot.mtu)) {
+            is DirectCoreVpnPlanResult.Success -> result.plan
+            is DirectCoreVpnPlanResult.Failure -> {
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: ${result.message} mode=VPN phase=configure")
+                return false
+            }
+        }
+        directCoreMode = true
+        val builder = Builder()
+        builder.setMtu(plan.mtu)
+        builder.addAddress(plan.ipv4Address, plan.ipv4Prefix)
+        builder.addAddress(plan.ipv6Address, plan.ipv6Prefix)
+        plan.ipv4Routes.forEach { builder.addRoute(it.address, it.prefix) }
+        plan.ipv6Routes.forEach { builder.addRoute(it.address, it.prefix) }
+        plan.dnsServers.forEach { builder.addDnsServer(it) }
+
+        try {
+            if (::mInterface.isInitialized) {
+                closeVpnInterface()
+            }
+        } catch (e: Exception) {
+            LogUtil.w(AppConfig.TAG, "StartCore-VPN: Failed to close old independent interface", e)
+        }
+
+        return try {
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "tun_establish_begin")
+            val established = DirectCoreVpn.establishGuarded(builder, this)
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "tun_establish_end")
+            if (established == null) {
+                if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
+                    android.util.Log.e("DirectCoreTest", "Independent VPN interface establish returned null")
+                }
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to establish independent VPN interface")
+                return false
+            }
+            mInterface = established
+            vpnInterfaceOpen = true
+            directCoreInterface = true
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
+                android.util.Log.i("DirectCoreTest", "Independent VPN interface established: dual-stack lanBypass=${plan.bypassLan}")
+            }
+            isRunning = true
+            return true
+        } catch (e: Exception) {
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
+                android.util.Log.e("DirectCoreTest", "Independent VPN interface establish exception: ${e.javaClass.simpleName}")
+            }
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to establish independent VPN interface", e)
+            false
+        }
     }
 
     /**
@@ -358,6 +563,11 @@ class CoreVpnService : VpnService(), ServiceControl {
      * Starts the tun2socks process with the appropriate parameters.
      */
     private fun runTun2socks() {
+        if (DirectCoreTestSelection.isAvailable()) {
+            // Independent direct-core owns its HEV/lwIP worker; legacy tun2socks is never started.
+            tun2SocksService = null
+            return
+        }
         // direct-core owns its HEV/lwIP worker and reads the TUN descriptor directly.
         if (DirectCoreVpnPolicy.shouldStartHevSocksTunnel(
                 directCoreMode = directCoreMode,
@@ -378,6 +588,10 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     private fun stopAllService(isForced: Boolean = true) {
+        if (DirectCoreTestSelection.isAvailable()) {
+            stopIndependentTestService(isForced)
+            return
+        }
 //        val configName = defaultDPreference.getPrefString(PREF_CURR_CONFIG_GUID, "")
 //        val emptyInfo = VpnNetworkInfo()
 //        val info = loadVpnNetworkInfo(configName, emptyInfo)!! + (lastNetworkInfo ?: emptyInfo)
@@ -424,10 +638,46 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
     }
 
+    private fun stopIndependentTestService(isForced: Boolean) {
+        unlockStart()
+        if (!isRunning && !vpnInterfaceOpen && directSnapshot == null &&
+            !CoreServiceManager.isDirectCoreExperimentalActive()
+        ) {
+            DirectCoreTestSelection.clearServiceGate()
+            return
+        }
+        if (!CoreServiceManager.stopCoreLoop()) {
+            LogUtil.e(
+                AppConfig.TAG,
+                "StartCore-VPN: independent direct-core stop failed mode=VPN phase=stop; interface retained"
+            )
+            return
+        }
+        isRunning = false
+        directCoreMode = false
+        directSnapshot = null
+        tun2SocksService = null
+        DirectCoreTestSelection.clearServiceGate()
+
+        if (isForced) {
+            stopSelf()
+            try {
+                if (::mInterface.isInitialized && vpnInterfaceOpen) {
+                    closeVpnInterface()
+                    LogUtil.i(AppConfig.TAG, "StartCore-VPN: independent VPN interface closed")
+                }
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close independent interface", e)
+            }
+        }
+    }
+
     private fun closeVpnInterface() {
+        if (!vpnInterfaceOpen) return
         val pfd = mInterface
         val guarded = directCoreInterface
         directCoreInterface = false
+        vpnInterfaceOpen = false
         if (guarded) {
             DirectCoreVpn.closeGuarded(pfd)
         } else {

@@ -682,4 +682,13 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">Import legacy custom rules</string>
+    <string name="direct_core_import_legacy_result">Imported: %1$d; skipped: %2$d. Save to apply on the next connection.</string>
+    <string name="direct_core_import_legacy_error">Legacy rule import failed. Existing rules were preserved.</string>
+    <string name="direct_core_rule_conditions">Match conditions</string>
+    <string name="direct_core_rule_condition_help">One condition per line, e.g. DOMAIN-SUFFIX,example.com or IP-CIDR,10.0.0.0/8. All conditions use the card outbound.</string>
+    <string name="direct_core_rule_source_locked">Source conditions are read-only. Change the outbound or order, or add a manual rule before this card.</string>
+    <string name="direct_core_add_override_before">Add override before this rule</string>
+    <string name="direct_core_real_delay_unavailable">Real proxy delay testing is not available in Direct Core; use TCP delay.</string>
+    <string name="direct_core_tcp_delay_short">TCP ping</string>
 </resources>

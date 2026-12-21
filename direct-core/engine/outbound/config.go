@@ -12,15 +12,21 @@ import (
 // Config is one VLESS + REALITY outbound endpoint. JSON field names are part
 // of the engine configuration contract.
 type Config struct {
-	Name        string `json:"name"`
-	Server      string `json:"server"`
-	Port        int    `json:"port"`
-	UUID        string `json:"uuid"`
-	ServerName  string `json:"serverName"`
-	PublicKey   string `json:"publicKey"`
-	ShortID     string `json:"shortId"`
-	Fingerprint string `json:"fingerprint"`
-	Flow        string `json:"flow"`
+	Name            string `json:"name"`
+	Protocol        string `json:"protocol,omitempty"`
+	Method          string `json:"method,omitempty"`
+	Password        string `json:"password,omitempty"`
+	Server          string `json:"server"`
+	Port            int    `json:"port"`
+	UUID            string `json:"uuid"`
+	ServerName      string `json:"serverName"`
+	PublicKey       string `json:"publicKey"`
+	ShortID         string `json:"shortId"`
+	Fingerprint     string `json:"fingerprint"`
+	Flow            string `json:"flow"`
+	Via             string `json:"via,omitempty"`
+	FragmentEnabled bool   `json:"-"`
+	MuxEnabled      bool   `json:"-"`
 }
 
 const defaultFingerprint = "chrome"
@@ -51,11 +57,29 @@ func (c Config) Validate() error {
 		return err
 	}
 	server, err := parseLiteralAddr(c.Server)
-	if err != nil || server.IsUnspecified() || server.Zone() != "" {
+	if err != nil {
+		// Inner endpoint domain is intentionally sent to the previous proxy
+		// for resolution. The first hop still requires a resolved literal.
+		if c.Via == "" || validateServerName(c.Server) != nil {
+			return errors.New("outbound: server must be a literal IP address or chained domain")
+		}
+	} else if server.IsUnspecified() || server.Zone() != "" {
 		return errors.New("outbound: server must be a literal IP address")
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return errors.New("outbound: port out of range")
+	}
+	if c.Protocol == "shadowsocks" {
+		if c.UUID != "" || c.ServerName != "" || c.PublicKey != "" || c.ShortID != "" || c.Fingerprint != "" || c.Flow != "" {
+			return errors.New("outbound: incompatible Shadowsocks options")
+		}
+		return validateShadowsocks(c)
+	}
+	if c.Protocol != "" && c.Protocol != "vless" {
+		return errors.New("outbound: unsupported protocol")
+	}
+	if c.Method != "" || c.Password != "" {
+		return errors.New("outbound: incompatible VLESS options")
 	}
 	if !validUUID(c.UUID) {
 		return errors.New("outbound: uuid is invalid")

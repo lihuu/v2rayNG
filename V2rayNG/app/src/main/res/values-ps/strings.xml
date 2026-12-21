@@ -591,4 +591,11 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">زاړه دودیز اصول وارد کړئ</string>
+    <string name="direct_core_import_legacy_result">وارد شوي: %1$d؛ پرېښودل شوي: %2$d. د راتلونکي اتصال لپاره یې خوندي کړئ.</string>
+    <string name="direct_core_import_legacy_error">د زړو اصولو واردول ناکام شول. اوسني اصول خوندي دي.</string>
+    <string name="direct_core_rule_conditions">د سمون شرطونه</string>
+    <string name="direct_core_rule_condition_help">په هره کرښه کې یو شرط، لکه DOMAIN-SUFFIX,example.com. ټول شرطونه د دې کارت وتون کاروي.</string>
+    <string name="direct_core_rule_source_locked">د سرچینې شرطونه یوازې لوستل کېږي. وتون یا ترتیب بدل کړئ، یا مخکې لاسي قاعده زیاته کړئ.</string>
+    <string name="direct_core_add_override_before">د دې قاعدې مخکې استثنا زیاته کړئ</string>
 </resources>
