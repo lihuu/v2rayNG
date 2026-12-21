@@ -12,6 +12,8 @@ import androidx.compose.runtime.Composable
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.service.WifiGuardService
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.enums.PermissionType
@@ -111,6 +113,11 @@ open class MainActivity : HelperBaseComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        mainViewModel.refreshPolicyOverview()
+    }
+
     @Composable
     override fun ScreenContent() {
         BackHandler { moveTaskToBack(false) }
@@ -169,8 +176,8 @@ open class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun handleFabAction() {
-        if (mainViewModel.uiState.value.isRunning) {
-            LauncherManager.stopService(this)
+        if (mainViewModel.uiState.value.isRunning || WifiGuardService.isArmed()) {
+            WifiGuardService.disarm(this, stopVpn = true)
         } else {
             requestServiceStart()
         }
@@ -200,7 +207,11 @@ open class MainActivity : HelperBaseComponentActivity() {
         ) {
             checkAndRequestPermission(PermissionType.ACCESS_LOCAL_NETWORK) {}
         }
-        LauncherManager.startService(this)
+        if (WifiGuardService.isConfiguredAndActive()) {
+            WifiGuardService.armAndEvaluate(this)
+        } else {
+            LauncherManager.startService(this)
+        }
     }
 
     private fun importManually(createConfigType: Int) {
@@ -220,7 +231,12 @@ open class MainActivity : HelperBaseComponentActivity() {
                 putExtra("createConfigType", createConfigType)
             }
         }.apply {
-            putExtra("subscriptionId", mainViewModel.uiState.value.selectedGroupId)
+            val selectedGroup = mainViewModel.uiState.value.selectedGroupId
+            val targetSub = if (selectedGroup.isNotBlank()) MmkvManager.decodeSubscription(selectedGroup) else null
+            // Keep manual nodes, proxy chains, and custom JSON out of remote-URL subscriptions
+            // so refreshing a subscription never wipes user-created entries.
+            val safeGroupId = if (targetSub != null && targetSub.url.isNotBlank()) "" else selectedGroup
+            putExtra("subscriptionId", safeGroupId)
         }
         profileEditorLauncher.launch(intent)
     }

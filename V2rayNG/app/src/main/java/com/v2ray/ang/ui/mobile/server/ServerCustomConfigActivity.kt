@@ -68,7 +68,9 @@ import com.v2ray.ang.fmt.CustomFmt
 import com.v2ray.ang.fmt.CustomOutboundFmt
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.mobile.compose.FormTextField
@@ -123,7 +125,16 @@ class ServerCustomConfigActivity : BaseComponentActivity() {
         remarks: String,
         content: String
     ): Boolean {
-        if (remarks.isBlank()) {
+        val cleanRemarks = remarks.trim()
+        if (cleanRemarks.isBlank()) {
+            return false
+        }
+        if (cleanRemarks in AppConfig.BUILTIN_OUTBOUND_TAGS) {
+            toast(R.string.profile_remarks_reserved)
+            return false
+        }
+        if (SettingsManager.isRemarksConflict(cleanRemarks, editGuid.ifEmpty { null })) {
+            toast(R.string.profile_remarks_conflict)
             return false
         }
         val (parsedProfile, contentToSave) = try {
@@ -154,8 +165,7 @@ class ServerCustomConfigActivity : BaseComponentActivity() {
             MmkvManager.decodeServerConfig(editGuid)
                 ?: ProfileItem.create(configType)
 
-        config.remarks =
-            remarks.ifEmpty { parsedProfile?.remarks.orEmpty() }
+        config.remarks = cleanRemarks
 
         config.server = parsedProfile?.server
         config.serverPort = parsedProfile?.serverPort
@@ -346,6 +356,7 @@ fun ServerCustomConfigScreen(
     }
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(

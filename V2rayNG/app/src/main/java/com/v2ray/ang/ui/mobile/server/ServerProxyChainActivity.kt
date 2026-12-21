@@ -37,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
@@ -47,6 +48,7 @@ import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
+import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
 import com.v2ray.ang.ui.mobile.compose.AppTopBar
 import com.v2ray.ang.ui.mobile.compose.DeleteConfirmDialog
 import com.v2ray.ang.ui.mobile.compose.FormTextField
@@ -75,14 +77,13 @@ class ServerProxyChainActivity : BaseComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        allRemarks = SettingsManager.getProfileRemarks(
-            excludeConfigTypes = setOf(
-                EConfigType.CUSTOM,
-                EConfigType.CUSTOM_OUTBOUND,
-                EConfigType.POLICYGROUP,
-                EConfigType.PROXYCHAIN,
-            )
-        )
+        val candidateRemarks = MmkvManager.decodeAllServerList()
+            .mapNotNull { MmkvManager.decodeServerConfig(it) }
+            .filter { !it.configType.isComplexType() && !it.server.isNullOrBlank() }
+            .map { it.remarks.trim() }
+            .filter { it.isNotEmpty() && it !in AppConfig.BUILTIN_OUTBOUND_TAGS }
+        val remarkCounts = candidateRemarks.groupingBy { it }.eachCount()
+        allRemarks = candidateRemarks.filter { remarkCounts[it] == 1 }.distinct()
         val config = MmkvManager.decodeServerConfig(editGuid)
         initialRemarks = config?.remarks ?: ""
         initialMembers = config?.proxyChainProfileList?.map { it.trim() }?.filter { it.isNotEmpty() } ?: listOf("", "")
@@ -106,7 +107,16 @@ class ServerProxyChainActivity : BaseComponentActivity() {
         remarks: String,
         members: List<String>
     ): Boolean {
-        if (remarks.isBlank()) {
+        val cleanRemarks = remarks.trim()
+        if (cleanRemarks.isBlank()) {
+            return false
+        }
+        if (cleanRemarks in AppConfig.BUILTIN_OUTBOUND_TAGS) {
+            toast(R.string.profile_remarks_reserved)
+            return false
+        }
+        if (SettingsManager.isRemarksConflict(cleanRemarks, editGuid.ifEmpty { null })) {
+            toast(R.string.profile_remarks_conflict)
             return false
         }
 
@@ -143,7 +153,7 @@ class ServerProxyChainActivity : BaseComponentActivity() {
             MmkvManager.decodeServerConfig(editGuid)
                 ?: ProfileItem.create(EConfigType.PROXYCHAIN)
 
-        config.remarks = remarks.trim()
+        config.remarks = cleanRemarks
         config.proxyChainProfileList = chainMembers
 
         config.description =
@@ -153,7 +163,8 @@ class ServerProxyChainActivity : BaseComponentActivity() {
             config.subscriptionId.isEmpty() &&
             !subscriptionId.isNullOrEmpty()
         ) {
-            config.subscriptionId = subscriptionId.orEmpty()
+            val targetSub = MmkvManager.decodeSubscription(subscriptionId.orEmpty())
+            config.subscriptionId = if (targetSub != null && targetSub.url.isNotBlank()) "" else subscriptionId.orEmpty()
         }
 
         val savedGuid = MmkvManager.encodeServerConfig(
@@ -229,6 +240,7 @@ fun ProxyChainScreen(
     }
 
     Scaffold(
+        containerColor = LocalEmeraldPalette.current.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
@@ -291,7 +303,13 @@ fun ProxyChainScreen(
                 Text(
                     text = stringResource(R.string.server_proxy_chain_members),
                     style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp)
+                )
+                Text(
+                    text = stringResource(R.string.server_proxy_chain_order_help),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
                 )
             }
 

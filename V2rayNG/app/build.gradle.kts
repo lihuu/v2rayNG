@@ -138,6 +138,9 @@ androidComponents {
             "DISTRIBUTION",
             BuildConfigField("String", "\"$distribution\"", null)
         )
+        if (variant.name == "fdroidDebug") {
+            variant.applicationId.set("com.v2ray.ang.fdroid.policytest")
+        }
         val distributionSuffix = if (isFdroid) "-fdroid" else ""
         val abiVersionCodes = mapOf(
             "armeabi-v7a" to 2, "arm64-v8a" to 1, "x86" to 4, "x86_64" to 3, "universal" to 0

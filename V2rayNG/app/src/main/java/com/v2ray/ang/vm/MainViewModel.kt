@@ -39,6 +39,8 @@ import com.v2ray.ang.ui.mobile.main.MainServiceEvent
 import com.v2ray.ang.ui.mobile.main.MainStatus
 import com.v2ray.ang.ui.mobile.main.MainTestRequests
 import com.v2ray.ang.ui.mobile.main.MainUiState
+import com.v2ray.ang.ui.mobile.OutboundCatalog
+import com.v2ray.ang.ui.mobile.PolicyOverview
 import com.v2ray.ang.ui.mobile.main.component.ServerGroupUiState
 import com.v2ray.ang.ui.mobile.main.component.ServerRowUiModel
 import com.v2ray.ang.ui.mobile.main.component.buildServerRowUiModel
@@ -191,6 +193,25 @@ class MainViewModel(
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    private val _policyOverview = MutableStateFlow<PolicyOverview?>(null)
+    val policyOverview: StateFlow<PolicyOverview?> = _policyOverview.asStateFlow()
+    private var policyOverviewJob: Job? = null
+
+    fun refreshPolicyOverview() {
+        policyOverviewJob?.cancel()
+        policyOverviewJob = viewModelScope.launch(ioDispatcher) {
+            try {
+                val overview = OutboundCatalog.overview()
+                ensureActive()
+                _policyOverview.value = overview
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Failed to load home policy summary", e)
+            }
+        }
+    }
+
     // ---------- Keyword filtering ----------
     private var filterJob: Job? = null
 
@@ -221,6 +242,7 @@ class MainViewModel(
         registerServiceReceiver()
         collectServiceEvents()
         setupGroupTab()
+        refreshPolicyOverview()
     }
 
     private fun collectServiceEvents() {
@@ -380,14 +402,19 @@ class MainViewModel(
     fun onAction(action: MainAction) {
         when (action) {
             MainAction.Initialize -> initialize()
-            MainAction.RefreshGroups -> setupGroupTab(forceRefresh = true)
+            MainAction.RefreshGroups -> {
+                setupGroupTab(forceRefresh = true)
+                refreshPolicyOverview()
+            }
             MainAction.TestAllServers -> testAllRealPing(true)
             MainAction.TestRealAllServers -> testAllRealPing()
             MainAction.RemoveAllServers -> removeAllServerAsync()
             MainAction.RemoveDuplicateServers -> removeDuplicateServerAsync()
             MainAction.RemoveInvalidServers -> removeInvalidServerAsync()
             MainAction.SortByTestResults -> sortByTestResultsAsync()
-            MainAction.UpdateSubscriptions -> updateSubscriptionsOnly(uiState.value.selectedGroupId.ifEmpty { null })
+            MainAction.UpdateSubscriptions -> updateSubscriptionsOnly(
+                uiState.value.selectedGroupId.takeUnless { it.isEmpty() || it == AppConfig.DEFAULT_SUBSCRIPTION_ID }
+            )
             MainAction.ExportAll -> exportAllAsync()
             is MainAction.SelectGroup -> subscriptionIdChanged(action.groupId)
             is MainAction.SelectServer -> updateSelectedGuid(action.guid)
@@ -448,6 +475,7 @@ class MainViewModel(
                 doubleColumnDisplay = getDoubleColumnDisplay()
             )
         }
+        refreshPolicyOverview()
     }
 
     // ---------- Group & server loading ----------
@@ -507,21 +535,20 @@ class MainViewModel(
     }
 
     private fun buildServerRows(groupId: String, servers: List<ServersCache>): List<ServerRowUiModel> {
-        val subscriptionRemarks = if (groupId.isEmpty()) {
-            servers.asSequence()
-                .map { it.profile.subscriptionId }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .associateWith { subscriptionId ->
-                    decodeSubscription(subscriptionId)?.remarks.orEmpty()
+        val subscriptionRemarks = servers.asSequence()
+            .map { it.profile.subscriptionId }
+            .distinct()
+            .associateWith { subscriptionId ->
+                if (subscriptionId.isBlank()) {
+                    "本地"
+                } else {
+                    decodeSubscription(subscriptionId)?.remarks?.ifBlank { "默认" } ?: "本地"
                 }
-        } else {
-            emptyMap()
-        }
+            }
         return servers.map { server ->
             buildServerRowUiModel(
                 server = server,
-                subscriptionRemarks = subscriptionRemarks[server.profile.subscriptionId].orEmpty()
+                subscriptionRemarks = subscriptionRemarks[server.profile.subscriptionId].orEmpty().ifBlank { "本地" }
             )
         }
     }
@@ -638,12 +665,21 @@ class MainViewModel(
         }
     }
 
+    private fun resolveManualImportGroupId(currentGroupId: String): String {
+        if (currentGroupId.isBlank() || currentGroupId == AppConfig.DEFAULT_SUBSCRIPTION_ID) {
+            return ""
+        }
+        val sub = decodeSubscription(currentGroupId) ?: return ""
+        return if (sub.url.isNotBlank()) "" else currentGroupId
+    }
+
     private fun importBatchConfig(configText: String) {
         launchLoading {
             withContext(ioDispatcher) {
                 try {
+                    val targetGroupId = resolveManualImportGroupId(uiState.value.selectedGroupId)
                     val (count, countSub) = importBatchConfigFromText(
-                        configText, uiState.value.selectedGroupId, true
+                        configText, targetGroupId, true
                     )
                     when {
                         count > 0 -> {
@@ -872,10 +908,12 @@ class MainViewModel(
     fun updateSelectedGuid(guid: String) {
         setSelectServer(guid)
         _uiState.update { it.copy(selectedGuid = guid) }
+        refreshPolicyOverview()
     }
 
     fun refreshSelectedGuid() {
         _uiState.update { it.copy(selectedGuid = getSelectServer()) }
+        refreshPolicyOverview()
     }
 
     fun removeServerAndRefresh(guid: String) {
@@ -1126,6 +1164,7 @@ class MainViewModel(
 
     private fun getSubscriptions(): List<SubscriptionCache> {
         val result = mutableListOf<SubscriptionCache>()
+        val subs = MmkvManager.decodeSubscriptions()
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_GROUP_ALL_DISPLAY)) {
             result += SubscriptionCache(
                 guid = "",
@@ -1133,8 +1172,19 @@ class MainViewModel(
                     remarks = getString(R.string.filter_config_all)
                 }
             )
+        } else if (
+            subs.none { it.guid == AppConfig.DEFAULT_SUBSCRIPTION_ID } &&
+            MmkvManager.decodeServerList(AppConfig.DEFAULT_SUBSCRIPTION_ID).isNotEmpty()
+        ) {
+            // Surface manually added/imported nodes under their own protected "本地" tab.
+            result += SubscriptionCache(
+                guid = AppConfig.DEFAULT_SUBSCRIPTION_ID,
+                subscription = SubscriptionItem().apply {
+                    remarks = "本地"
+                }
+            )
         }
-        result += MmkvManager.decodeSubscriptions()
+        result += subs
         return result
     }
 

@@ -12,6 +12,8 @@ import com.v2ray.ang.enums.RoutingType
 import com.v2ray.ang.extension.moveItem
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.ui.mobile.OutboundCatalog
+import com.v2ray.ang.ui.mobile.PolicyOverview
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
@@ -19,6 +21,7 @@ import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +46,10 @@ class RoutingSettingsViewModel(application: Application) : BaseViewModel(applica
     private val _domainStrategy = MutableStateFlow(loadDomainStrategy())
     val domainStrategy: StateFlow<String> = _domainStrategy.asStateFlow()
 
+    private val _policyOverview = MutableStateFlow<PolicyOverview?>(null)
+    val policyOverview: StateFlow<PolicyOverview?> = _policyOverview.asStateFlow()
+    private var policyOverviewJob: Job? = null
+
     private fun loadDomainStrategy(): String {
         val strategies = localizedContext.resources.getStringArray(R.array.routing_domain_strategy)
         return MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_DOMAIN_STRATEGY) ?: strategies.first()
@@ -57,6 +64,21 @@ class RoutingSettingsViewModel(application: Application) : BaseViewModel(applica
 
     fun reload() {
         replaceRules(readRules())
+    }
+
+    fun reloadPolicyOverview() {
+        policyOverviewJob?.cancel()
+        policyOverviewJob = viewModelScope.launch {
+            try {
+                val overview = withContext(Dispatchers.IO) { OutboundCatalog.overview() }
+                ensureActive()
+                _policyOverview.value = overview
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Failed to load routing policy overview", e)
+            }
+        }
     }
 
     private fun readRules(): List<RulesetItem> {

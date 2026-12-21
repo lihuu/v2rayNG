@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.DropdownMenuItem
@@ -24,11 +25,35 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+
+@Composable
+private fun emeraldFieldColors() = LocalEmeraldPalette.current.let { em ->
+    OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = em.surface,
+        unfocusedContainerColor = em.inset,
+        disabledContainerColor = em.inset.copy(alpha = 0.55f),
+        focusedBorderColor = em.primarySolid,
+        unfocusedBorderColor = em.border,
+        disabledBorderColor = em.border.copy(alpha = 0.6f),
+        focusedLabelColor = em.primaryText,
+        unfocusedLabelColor = em.textSecondary,
+        focusedTextColor = em.textPrimary,
+        unfocusedTextColor = em.textPrimary,
+        focusedPlaceholderColor = em.textMuted,
+        unfocusedPlaceholderColor = em.textMuted,
+        focusedSupportingTextColor = em.textSecondary,
+        unfocusedSupportingTextColor = em.textSecondary,
+        cursorColor = em.primarySolid,
+        selectionColors = TextSelectionColors(
+            handleColor = em.primarySolid,
+            backgroundColor = em.primarySolid.copy(alpha = 0.25f)
+        )
+    )
+}
 
 @Composable
 fun FormTextField(
@@ -59,15 +84,8 @@ fun FormTextField(
             maxLines = maxLines,
             enabled = enabled,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                cursorColor = MaterialTheme.colorScheme.secondary,
-                selectionColors = TextSelectionColors(
-                    handleColor = MaterialTheme.colorScheme.secondary,
-                    backgroundColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                )
-            ),
+            shape = RoundedCornerShape(EmeraldRadii.input),
+            colors = emeraldFieldColors(),
             modifier = Modifier
                 .fillMaxWidth()
                 .then(LocalEditorFocus.current?.target() ?: Modifier)
@@ -126,15 +144,8 @@ fun FormDropdownField(
             placeholder = { if (placeholder != null) Text(placeholder) },
             supportingText = supportingText?.let { { Text(it) } },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                cursorColor = MaterialTheme.colorScheme.secondary,
-                selectionColors = TextSelectionColors(
-                    handleColor = MaterialTheme.colorScheme.secondary,
-                    backgroundColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                )
-            ),
+            shape = RoundedCornerShape(EmeraldRadii.input),
+            colors = emeraldFieldColors(),
             modifier = Modifier
                 .then(LocalEditorFocus.current?.target() ?: Modifier)
                 .menuAnchor(
@@ -153,7 +164,7 @@ fun FormDropdownField(
             onDismissRequest = { expanded = false },
             modifier = Modifier.verticalScrollbar(menuScrollState),
             scrollState = menuScrollState,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = LocalEmeraldPalette.current.surface
         ) {
             visibleOptions.forEach { option ->
                 DropdownMenuItem(
