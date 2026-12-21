@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
+import com.v2ray.ang.core.DirectCoreTestSelection
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.handler.MmkvManager
@@ -1100,9 +1101,9 @@ private fun SettingsTabContent(
             )
         }
 
-        if (BuildConfig.DIRECT_CORE_TEST_BUILD &&
-            BuildConfig.APPLICATION_ID == "com.v2ray.ang.directtest"
-        ) {
+        // Normal rule mode no longer needs the blank-mode test controls.
+        // Retain a recovery entry only if an existing debug blank session is configured.
+        if (independent && DirectCoreTestSelection.isBlankRulesEnabled()) {
             SettingsSectionLabel("诊断")
             SettingsCardGroup {
                 SettingsCardRow(
@@ -1138,7 +1139,7 @@ private fun SettingsTabContent(
                     Icon(painterResource(R.drawable.ic_logcat_24dp), null, tint = em.primaryText, modifier = Modifier.size(18.dp))
                 }
                 Spacer(modifier = Modifier.width(EmeraldSpacing.md))
-                Text("查看运行日志与诊断", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = em.textPrimary, modifier = Modifier.weight(1f))
+                Text("查看运行日志", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = em.textPrimary, modifier = Modifier.weight(1f))
                 Text("日志 ›", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
             }
         }

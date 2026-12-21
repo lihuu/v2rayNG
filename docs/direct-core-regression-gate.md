@@ -88,3 +88,10 @@
 - 新增按钮动作以及网络变化覆盖失效测试；定向策略测试通过；`regression.sh --full` 宿主机 PASS（官方 Xray MUX fixture、未执行全真机矩阵和性能/备份验收）。
 - ARM64 APK SHA256 `ff6571ab65f51ebd19f976f0bc4e72ea7d30d49f33f62cde04903702fea1f996` 与 USB 安装后相同。用户现有可信 Wi-Fi/权限保留。真机：首次正常待命、首页点击 FORCE ON、同可信 Wi-Fi 守护未误停，Google/百度 HTTP 200；切蜂窝持续运行，Google/百度 HTTP 200；返回可信 Wi-Fi 自动暂停，覆盖已重置；再次 FORCE ON、运行中手动停止，VPN 与守护皆退出。结束 Wi-Fi 开、亮屏 30 分钟。无网关修改、无提交/推送。
 - 两个独立控制状态仍有区别：暂停中点击首页是强制连接，不是退出守护；若只想退出待命而不连接，可使用守护通知中的停止操作。原定当前 Wi-Fi 列表选择 UI 后续再做。
+
+## 2026-12-21 13:18–13:22 分流页导航及核心能力盘点
+- 前序修复、用例、验收记录已提交本地 `f136890b`（无 push）；本地专用 AGENTS 块按仓库约束保留未暂存。
+- 分流首页仅保留当前策略与入口，核心选项、自定义规则与出口、Geo 资源、分流预览各自进入独立子页。两种返回方式回到入口，编辑数据在同一编辑会话中保留；子页滚动独立。预置选择仍使用原选择弹窗。正常规则模式不再显示 Blank/测试诊断入口；既有 Blank 模式保留退出入口，实际日志和底层隐私聚合诊断不删除。更新 FakeIP 文案：明确 DIRECT 始终返回真实 IP。
+- Android 页面导航定向 JVM 用例通过；常规 `regression.sh` policy/engine/lan-fixture/Android JVM PASS，因此次仅 UI 变更未重复 native/JNI/TUN 全阶段（上次 full 已通过）。ARM64 新 APK SHA256 `7f664673eda133d8306a30860b820cf8bd3aa2838c75783cda8abfca1c277097` 与安装包一致。真实手机确认正常设置只有运行日志、四个子页均独立显示对应标题和内容、概览不重复显示，顶部和系统返回正常；未修改规则、选中节点、开关、权限。
+- 核心能力缺口：目前 mapper 仅接受 TCP VLESS + REALITY（普通/Vision）；规则出口绑定是多个并列单跳，不是链。DirectCoreRules 的 proxyChainProfiles/proxyChainProfileList 与订阅前后置链明确拒绝；Go outbound 直接通过 net.Dialer 建立到节点的 TCP，没有上游出站注入。故使用普通节点作为首跳、ISP 作为第二跳尚不可用；ISP 节点如果自身是支持的 VLESS/REALITY/TCP，可直接选单跳，不等于链。SOCKS/HTTP/SS/Trojan 等 ISP 落地协议也须单独实现和验收。旧链编辑 UI 尚在，不代表新内核可执行它。
+- 后续优先项：链式出口（指定首末跳、无隐式直连兜底、验证末跳出口及 DNS/UDP 能力），旧 Xray 原生库与旧业务入口物理剥离，启动阶段耗时/配置缓存/CPU/电量基准，GeoIP 独立更新和跨设备备份恢复，真机 LAN UDP/IPv6 与完整选项矩阵。已通过的基础 DNS/分流、启停、自动暂停与手动覆盖不重复实现。

@@ -1,5 +1,6 @@
 package com.v2ray.ang.ui.mobile
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,6 +77,17 @@ import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal enum class DirectCoreRulePage(val title: String) {
+    OVERVIEW("分流策略与规则"),
+    CORE("核心选项"),
+    RULES("自定义规则与出口"),
+    GEO("Geo 资源"),
+    PREVIEW("分流预览");
+
+    val showsOverview: Boolean get() = this == OVERVIEW
+    fun back(): DirectCoreRulePage? = if (showsOverview) null else OVERVIEW
+}
 
 private data class DirectCoreNodeChoice(
     val guid: String,
@@ -137,7 +150,7 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
     var preflightReport by remember { mutableStateOf<DirectCorePreflightReport?>(null) }
     var statusMessage by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var panel by remember { mutableStateOf("") }
+    var panel by remember { mutableStateOf(DirectCoreRulePage.OVERVIEW) }
     var showPresetPicker by remember { mutableStateOf(false) }
     var whitePresetText by remember { mutableStateOf<String?>(null) }
     var globalPresetText by remember { mutableStateOf<String?>(null) }
@@ -279,13 +292,20 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
         return nodeChoices.firstOrNull { it.guid == clean }?.label ?: "节点缺失/已替换：$clean"
     }
 
+    fun navigateBack() {
+        val parent = panel.back()
+        if (parent == null) onBackClick() else panel = parent
+    }
+    BackHandler(enabled = !panel.showsOverview) { navigateBack() }
+    val pageScrollState = key(panel) { rememberScrollState() }
+
     Scaffold(
         containerColor = em.canvas,
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
-                title = "分流策略与规则",
-                onBackClick = onBackClick,
+                title = panel.title,
+                onBackClick = ::navigateBack,
             )
         },
     ) { innerPadding ->
@@ -293,10 +313,11 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(pageScrollState)
                 .padding(horizontal = EmeraldSpacing.lg, vertical = EmeraldSpacing.md),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (panel.showsOverview) {
             val modeLabel = when {
                 whitePresetText?.trim() == ruleText.trim() -> "中国白名单"
                 globalPresetText?.trim() == ruleText.trim() -> "全局代理"
@@ -332,10 +353,6 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
                     color = em.warnText,
                 )
             }
-            if (statusMessage.isNotBlank()) {
-                Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = em.textPrimary)
-            }
-
             PreferenceGroupHeader("分流设置")
             EmeraldSettingsCard {
                 SettingsMenuItem(
@@ -349,28 +366,28 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
                     icon = painterResource(R.drawable.ic_source_code_24dp),
                     title = "核心选项",
                     subtitle = "Fake IP、嗅探、分片、多路复用",
-                    onClick = { panel = if (panel == "core") "" else "core" },
+                    onClick = { panel = DirectCoreRulePage.CORE },
                 )
                 EmeraldCardDivider()
                 SettingsMenuItem(
                     icon = painterResource(R.drawable.ic_source_code_24dp),
                     title = "自定义规则与出口",
                     subtitle = "文本规则、出口、DNS 与 MTU",
-                    onClick = { panel = if (panel == "rules") "" else "rules" },
+                    onClick = { panel = DirectCoreRulePage.RULES },
                 )
                 EmeraldCardDivider()
                 SettingsMenuItem(
                     icon = painterResource(R.drawable.ic_file_24dp),
                     title = "Geo 资源",
                     subtitle = geoSiteStatus.currentVersion ?: "内置数据可用",
-                    onClick = { panel = if (panel == "geo") "" else "geo" },
+                    onClick = { panel = DirectCoreRulePage.GEO },
                 )
                 EmeraldCardDivider()
                 SettingsMenuItem(
                     icon = painterResource(R.drawable.ic_search_24dp),
                     title = "分流预览",
                     subtitle = "验证域名或 IP 的实际规则命中",
-                    onClick = { panel = if (panel == "preview") "" else "preview" },
+                    onClick = { panel = DirectCoreRulePage.PREVIEW },
                 )
             }
             if (showPresetPicker) {
@@ -387,7 +404,11 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
                     showRadio = true,
                 )
             }
-            if (panel == "geo") {
+            }
+            if (statusMessage.isNotBlank()) {
+                Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = em.textPrimary)
+            }
+            if (panel == DirectCoreRulePage.GEO) {
             Text(
                 "GeoSite 官方二进制数据（Loyalsoldier/v2ray-rules-dat）",
                 style = MaterialTheme.typography.titleSmall,
@@ -486,11 +507,11 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
             }
 
             }
-            if (panel == "core") {
+            if (panel == DirectCoreRulePage.CORE) {
             PreferenceGroupHeader("核心选项")
             EmeraldSettingsCard {
                 SettingsSwitchItem(
-                    title = "Fake IP", summary = "开启合成 IP，关闭返回真实 IP；代理保留已知域名，直连保持 IP",
+                    title = "Fake IP", summary = "代理域名开启时返回合成 IP，明确直连始终返回真实 IP",
                     checked = fakeIP, onCheckedChange = { fakeIP = it }, enabled = !busy,
                 )
                 EmeraldCardDivider()
@@ -521,11 +542,8 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
                 enabled = !busy,
                 onClick = { scope.launch { queueCurrentContent() } },
             ) { Text(if (busy) "正在验证…" else "保存并应用（下次连接）") }
-            if (statusMessage.isNotBlank()) {
-                Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = em.textSecondary)
             }
-            }
-            if (panel == "rules") {
+            if (panel == DirectCoreRulePage.RULES) {
             Text("规则文本（可直接粘贴 [Rule] / [filter_local] 或纯规则正文）", style = MaterialTheme.typography.titleSmall, color = em.textSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
@@ -770,7 +788,7 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
             }
 
             }
-            if (panel == "preview") {
+            if (panel == DirectCoreRulePage.PREVIEW) {
             Text("域名/IP + 端口 + 网络预览（与 Go 真实选路同一语义）", style = MaterialTheme.typography.titleSmall, color = em.textSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DirectRuleField(
