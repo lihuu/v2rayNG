@@ -31,7 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
 @Composable
-private fun emeraldFieldColors() = LocalEmeraldPalette.current.let { em ->
+internal fun emeraldFieldColors() = LocalEmeraldPalette.current.let { em ->
     OutlinedTextFieldDefaults.colors(
         focusedContainerColor = em.surface,
         unfocusedContainerColor = em.inset,

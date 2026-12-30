@@ -2,6 +2,7 @@ package com.v2ray.ang.ui.mobile.main.component
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import com.v2ray.ang.core.CoreNativeManager
 import androidx.compose.ui.res.stringResource
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -70,7 +71,7 @@ fun ImportMenuContent(onAction: (MainAction) -> Unit) = AppDropdownMenuItems(
 
 @Composable
 fun MoreMenuContent(onSelected: (MainMoreMenuAction) -> Unit) = AppDropdownMenuItems(
-    items = MainMoreMenuAction.entries,
+    items = MainMoreMenuAction.entries.filter { CoreNativeManager.supportsLegacyRuntime || it != MainMoreMenuAction.TestAllRealPing },
     labelRes = { it.labelRes },
     onSelected = onSelected
 )

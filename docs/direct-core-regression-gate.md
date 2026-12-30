@@ -95,3 +95,61 @@
 - Android 页面导航定向 JVM 用例通过；常规 `regression.sh` policy/engine/lan-fixture/Android JVM PASS，因此次仅 UI 变更未重复 native/JNI/TUN 全阶段（上次 full 已通过）。ARM64 新 APK SHA256 `7f664673eda133d8306a30860b820cf8bd3aa2838c75783cda8abfca1c277097` 与安装包一致。真实手机确认正常设置只有运行日志、四个子页均独立显示对应标题和内容、概览不重复显示，顶部和系统返回正常；未修改规则、选中节点、开关、权限。
 - 核心能力缺口：目前 mapper 仅接受 TCP VLESS + REALITY（普通/Vision）；规则出口绑定是多个并列单跳，不是链。DirectCoreRules 的 proxyChainProfiles/proxyChainProfileList 与订阅前后置链明确拒绝；Go outbound 直接通过 net.Dialer 建立到节点的 TCP，没有上游出站注入。故使用普通节点作为首跳、ISP 作为第二跳尚不可用；ISP 节点如果自身是支持的 VLESS/REALITY/TCP，可直接选单跳，不等于链。SOCKS/HTTP/SS/Trojan 等 ISP 落地协议也须单独实现和验收。旧链编辑 UI 尚在，不代表新内核可执行它。
 - 后续优先项：链式出口（指定首末跳、无隐式直连兜底、验证末跳出口及 DNS/UDP 能力），旧 Xray 原生库与旧业务入口物理剥离，启动阶段耗时/配置缓存/CPU/电量基准，GeoIP 独立更新和跨设备备份恢复，真机 LAN UDP/IPv6 与完整选项矩阵。已通过的基础 DNS/分流、启停、自动暂停与手动覆盖不重复实现。
+
+## 2026-12-21 13:30–13:45 独立链式出口与协议补齐（第一阶段）
+- 需求：ISP 最后一跳实际使用 Shadowsocks，链式代理是核心功能。保留已有链编辑器、独立文本规则和选定出口；协议层不可只支持固定的首末跳组合。
+- 新 Go 出口通过 `via` 递归建立首跳到落地的连接，图检查拒绝缺失/循环/超过八跳以及保留出口；首跳建立物理连接，内层域名交给前一跳解析，无失败后直连落地。VLESS/REALITY 普通或 Vision、Shadowsocks AEAD/2022 可组合；SS UDP 经前一跳 UDP（VLESS XUDP）。SS 首跳也可单独使用。仅 VLESS 普通流适用既有 MUX，分片适用 REALITY，不把这些选项错误地应用到 SS。
+- 复用原链式节点编辑界面和策略绑定，保存的成员名称在激活前唯一解析成 GUID 并冻结于会话（不改已有存储）；歧义、缺失、隐式订阅链和不支持的组合显式拒绝。仅支持认证加密方法，旧流密码、插件、非支持传输不回退。使用同版 sing-box 已锁定的 sing-shadowsocks2 客户端协议库及 sing-shadowsocks 测试服务（不引入 sing-box 路由业务）。
+- 红灯：真实 SS UDP 测试发现报文头部需要额外缓冲；修复后客户端读入完整密文报文再返回纯数据（过小的调用缓冲明确报错）。Android 旧用例发现其他字段验证失败前进行了域名解析，已恢复先验证再解析。
+- 自动化通过：普通与 Vision 的真实两跳 REALITY TCP/UDP；VLESS Vision→SS 八个方法（aes-128/192/256-gcm、chacha20-ietf-poly1305、xchacha20-ietf-poly1305、2022-blake3-aes-128/256-gcm、2022-blake3-chacha20-poly1305）的实际两独立服务端 TCP/UDP；独立 SS TCP/UDP 及不允许链路缺失后直接拨号；规则图及 GUID 绑定回归。新增扩展测试的 `go test -race -tags with_utls ./outbound -run 'TestStandaloneShadowsocksTCPAndUDP|TestShadowsocksLandingThroughActualRealityFirstHop|TestTwoRealityHops' -count=1` PASS。
+- `regression.sh --full` policy、engine race/vet、LAN fixture、Android JVM、native、JNI/TUN 全 PASS；官方 Xray MUX fixture 和外部 Vision tunnel test 未运行，完整真机矩阵及性能/备份验收仍 NOT RUN。
+- APK ARM64 SHA256 `3540ddc4bebaa5ad0b97f0f2b8da87e776abb815b3945ac92d056f12152e7834`，13:39:24 USB 安装独立包。真机以测试版现有 VLESS/REALITY 与 SS 节点创建 QA 链，配置为默认代理，native 预检 pending_resolution（规则错误 0，真实启动解析）；VPN 已连接。受控探针 alidns.com A 真实 IPv4、HTTPS 200；Google A/AAAA FakeIP、HTTPS 200。代理 TCP dial OK 4、err 0，至少一个完整 relay 成功；聚合统计非逐请求出口 IP 证明。**仅使用现有测试版节点，非用户实际 ISP 落地，尚未核验该 ISP 的最终公网出口；未在真机做 SS UDP 数据面测试。** 原默认出口恢复并启动一次后关闭，临时链删除，6 个原有节点保留。未改家庭网关、未动原版 app。
+- 后续协议补齐范围（按原节点 UI，以独立实现方式逐项验收）：1. SOCKS5（TCP、UDP ASSOCIATE、鉴权）/HTTP CONNECT（TCP，UDP 明确不支持）；2. Trojan TLS、VMess、VLESS 其他所需安全/传输组合（逐项列出）；3. WireGuard 和 Hysteria2（需要对应隧道/UDP 与平台生命周期验收，不能简单当 TCP 协议）；4. 全协议链式首跳/末跳能力矩阵、DNS 与 UDP 限制、跨版本导入/备份、末跳出口证明、流量与性能对照。未实现协议不声称支持；旧界面显示协议名称不代表新内核已支持。稳定后再移除旧内核。
+
+## 2026-12-21 14:20–14:28 真实 ISP 链与规则 UI 重构
+- 用户报告自定义 ISP 规则不生效。设备仅有独立内核的 v14 规则快照指向已经删除的临时 QA 链，前次恢复操作未成功持久化；同时在同一个测试包旧路由存储中发现用户已添加的 ISP 出口规则（124 条精确/后缀域名），不在独立规则快照内。此两点已实际确认，非推测 SS 失败。
+- 暂时将独立默认出口绑定真实 ISP 链，预检 v15、蜂窝 VPN 成功；Google HTTP 200，国内 DNS 为真实 IP，三个公开出口检查服务均返回用户已知 ISP 地址（不是首跳）。代理 TCP 拨号成功、无失败；测试用节点保留。随后关闭 VPN，保持用户原 Wi-Fi 关闭状态。
+- 产品决策：协议范围目前仅 VLESS/REALITY、Shadowsocks；其他协议按需扩展。链在产品层最多两跳的目标，底层保留通用能力（尚未修改 UI 两跳限制）。
+- UI：清除固定白名单/全局模式；首次启动仅全无规则快照时持久化预置，已有快照与无法解析的持久化数据不自动覆盖。独立路由规则列表支持长按拖动、新增、编辑、删除、单条出口选择、保存；不重写 MATCH JSON/正则表达式/注释/换行，FINAL 保持末尾。规则位置不应改变底层 VPN 捕获，移除依赖预置文本完全相同的 OS LAN bypass；全量双栈 TUN 由规则决定出口。LAN Wi-Fi 真实数据面待测（手机当前 Wi-Fi 关闭，不擅自改变）。
+- 定向 JVM 用例与 `regression.sh --full` 宿主 gate PASS，官方 Xray MUX 等外部 fixture、完整真机矩阵及性能/备份仍 NOT RUN。APK SHA256 `707cafabc48801fcb59cfe759b2a83631351fb0923d54348f378d0aceddb4e30`，14:25:23 USB 安装。真机确认旧独立配置未覆盖；实际长按拖动两条 LAN 规则、观察排序变化，再恢复原序；逐条出口选择、保存并预检待启用成功。重新启动全量 TUN（lanBypass=false）Google HTTP 200、真实 ISP 公网出口一致，alidns.com 真实 A DNS/HTTPS 200。
+- 追加 Go 路由回归 `TestSpecificRuleSetSelectsChainBeforeBroadProxyRule`：精确及后缀域名的 ISP 专用规则集优先命中链，普通 Google 域名仍走普通出口、CN DIRECT、UDP443 REJECT 优先。race 定向 PASS。
+- 尚需把用户已保存的旧专用规则导入独立规则库，保持完整条件、出站 GUID，以及放在广泛 Google/CN 规则之前，普通默认出口恢复普通节点。不会改旧规则存储、原版 App 或家庭网关。
+
+## 2026-12-21 14:29–14:34 ISP 专用规则迁移、最终双出口验收
+- 旧路由数据保留。新独立规则列表新增显式导入旧版自定义规则：同一节点备注唯一解析为稳定 GUID，启用的节点目标域名规则导入成一个本地集合，保留 exact/suffix/keyword/regex，复合或不支持的条件整体跳过，不静默丢字段；稳定 ID 避免重复导入及覆盖已有手工配置。专用集合在前置安全拒绝之后、宽泛匹配之前。已补 JVM 迁移及重排、节点冻结用例与 Go 首条匹配回归。
+- 产品层限制恰好两跳（已有长链不截断，需编辑至两跳；普通旧包 UI 不改；Go 图仍有 8 跳内部上限）。真机现有用户链正是两跳。单测覆盖拒绝三跳不改原数据。
+- 最终 ARM64 APK SHA256 `99fce30503d5acaa902cce4e0dcc673f5d893aa4563dfbdebeb5cbb91d521937`，14:31:12 USB 安装。导入原 ISP 规则 1 条，原生预检 124 条集合有效、0 重复、0 错误；规则文本顶层有效 47、错误 0。恢复临时测试前普通默认出口，并给独立 ISP 链专属别名。规则优先级为 UDP443 REJECT → ISP 专用集合 → 广泛 Google → 其余现有规则。
+- UI 真实拖动及出口选择在上一 APK 已通过；本次最终 APK 真机 native 预览 accounts.google.com 命中 ISP 集合、www.google.com 命中默认普通代理，两个脱敏出口 ID 不同。真实蜂窝 VPN 启动 full TUN，alidns A 真实/HTTPS 200，accounts A/AAAA FakeIP/HTTPS 302，www.google A/AAAA FakeIP/HTTPS 200；普通出口查询不再等于 ISP。此前临时全链测试实际出口与 ISP 地址一致，当前域名单独的逐请求服务端日志未运行，依据 native rule explain + 真实连接与默认出口检查确认分流。
+- 停止 VPN 后验证独立持久化 lastSuccessful v18，普通与 ISP 两项有效 GUID、124 条本地集合保留；旧规则存储、用户节点、家庭网关及原应用未改动。手机保持原 Wi-Fi 关闭。
+- 最终全量 host gate 首轮 JNI/TUN 第二轮 XUDP fixture 等待回复超时，其他 gate PASS；同样命令原样完整复跑 policy/engine/lan/Android/native/JNI-TUN 全 PASS。记录一次不稳定的 UDP fixture，不以单次通过替代长期稳定性；外部官方 Xray MUX fixture、完整设备 Wi-Fi LAN/UDP/IPv6、性能/备份仍 NOT RUN。
+
+## 2026-12-21 14:37–14:48 单一规则卡片与来源只读
+- 产品约束：单一有序规则列表，每个具名卡片包含多项匹配条件、一个本地出口；不可把底层原始文本、集合和 GUID 别名散成多套页面。规则和节点订阅均不新增自动更新。上层卡片按组拖动，底层保持经过预检的文本/集合契约，原有具名条件块无损投影（不重新编码原快照）。在卡片直接选择节点、链或直连/拒绝，内部维护稳定 GUID；默认出口在 FINAL 卡片配置。DNS/MTU 归核心选项，移除“自定义规则与出口”入口。
+- 源条件只读：RULE-SET、GeoSite、GeoIP 来源卡锁定标题及条件；可选择出口和调整整体优先级，移除本地引用不删除源集合；手动规则可合法新增、编辑、删除。提供“在此规则前添加覆盖规则”入口，手动规则单独存储，不改写来源；首条命中优先。相关模型回归验证源不可修改、出口可变、前置覆盖及成组重排、条件/修饰符和序列化不变。
+- 最终 APK SHA256 `5340e0134db9f055f21cee5dcc528f1bf4a512d81068dda3718d0a384e2fd7e1`，14:46:45 USB 安装。常规 `regression.sh` policy、engine、LAN fixture、Android JVM PASS；本次 UI/配置模型变更未重复 full native/JNI/TUN（前次完整复跑已 PASS）。真机显示 ISP 一张卡 124 条，DNS 多条件具名成组；整体拖动 ISP 卡到 Google 后，再拖回；详情直接选择原 ISP 节点、保存。核对 v20 与 v18 的 ruleText、ruleSets、bindings、DNS/MTU、核心开关逐项完全一致。
+- 14:44 最终快照实际在当前可信 Wi-Fi 手动覆盖自动暂停后启动全量双栈 TUN，无需改 Wi-Fi 设置。Mac/手机 LAN IPv4 TCP 与 UDP 随机 nonce 原样双向回包，服务器核验源手机地址，聚合 route_tcp_direct/route_udp_direct 有成功计数；非独立 APK 探针、未覆盖实际 WiFi Mic 音频或组播/IPv6。测试后停止 VPN，维持原有 Wi-Fi 及守护配置。
+- 真机验证最终只读版：尝试输入源卡名称不变，条件 124 条；使用“在此规则前添加覆盖规则”生成临时 QA 卡，精确 accounts.google.com 直连，原生预览命中规则顶行 5/DIRECT；未保存，退出再打开原始规则，原生预览恢复同域名 ISP-链式代理及集合第 1 行。MMKV 确认临时卡未落盘。未改用户源集合、节点、原版 app、家庭网关。未提交、未推送。
+
+## 2026-12-21 14:51–14:57 Emerald 视觉一致性（仅表现层）
+- 按仓库 DESIGN.md，抽取原 RoutingRulesetItem 的圆角、标题、摘要、锁标识、语义色出口胶囊及内边距为两套入口共同调用的 RoutingRuleCardSurface；原版逻辑不改、新版不再自行绘制大号按钮和大号卡片。明确 16dp 外边距、12dp 垂直卡内边距、20dp 圆角、10dp 卡片画布间距，卡片整体长按拖动。顶部添加/保存/导入菜单复用 AppTopBar；每卡右侧一个更多菜单。详情复用 Emerald 输入色、圆角，核心设置复用 SettingsSwitchItem/SettingsEditItem、34dp 图标块、原 Token 及短单行摘要，原 DNS/MTU 值不改。
+- 最终 ARM64 APK SHA256 `2d779dc519dddd6f2cb90739046673a16f5539e10f4789e52507c79230715946`，14:56:46 USB 安装。定向 JVM、常规回归 policy/engine/lan-fixture/Android JVM 全 PASS；native/JNI/TUN 未因仅视觉变更重跑（之前完整 gate PASS）。
+- 实际真机前后截图检查：旧版大按钮和多行空白移除，新版卡片间确有画布间隙、锁标识与 DIRECT/REJECT/代理语义色一致，核心四项开关同高，DNS/MTU 为同款设置行。实机拖动整张 ISP 卡至 Google 后，再拖回原位；规则菜单、添加入口均实际执行、取消未保存，原绑定及持久快照保留。原应用、服务网络、家庭网关未改；代码未提交、未推送。
+
+## 2026-12-21 15:01–15:02 独立路由规则卡片两行密度
+- 业主仅要求规则卡更窄，不改其他页面。共享卡增加仅独立路由启用的紧凑布局：第一行标题及锁，第二行数量和语义出口胶囊；普通旧版及核心选项不变，既有 10dp 卡间距保留。未变更配置、规则或内核；只读源条件与出口编辑机制不变。
+- ARM64 APK SHA256 `4c96cc3d5fd5c435230038b33f808eaa2da23f28e166733a074a9586399d5677`，15:02:27 USB 安装。真机截图确认 ISP、普通和 DNS 多条件卡片均两行，原有顺序与绑定显示正常。定向 JVM、常规 regression.sh 全 PASS；UI-only 未重复 native/JNI/TUN。无提交/推送。
+
+## 2026-12-21 15:06–15:10 保存规则性能及来源快照复用
+- 真机原版空保存 v23→v24，10.79s 时 UI 仍忙，稍后成功。实际代码根因：编辑器保存内容不携带 geositeRefs，repository 每次创建候选丢弃已固定引用，导致重复读/解析原始数十万条 Geo 数据、物化再 Go 预检；非联网下载或拨号。
+- 编辑/草稿/预检传递已固定的 GeoSite 引用，普通编辑验证固定的物化文件 SHA，不重新解析原始 dat；仅显式手动更新/回滚清空编辑中的引用（旧成功快照不改）；真正保存继续验证最新节点绑定及 Go 规则。不变配置与已验证待启用/成功快照完全一致且无不同草稿时，编辑器仅显示无改动，避免重写版本及冗余预检；激活仍独立校验。JVM 测试证明不变无写入、改变规则保留 pins、显式刷新仍重做预检。
+- ARM64 APK SHA256 `d296cb5514457a49cab67de29937d80bd693d332f5179284d7b80c01110e7817`，15:09:35 USB 安装。真机无改动 47ms（仍 v24）；实际交换相邻 LAN 直连规则保存 v25 357ms（geo 17ms、nodes 6ms、config 32ms、native 229ms），恢复并保存 v26 284ms（geo 25ms、nodes 3ms、config 4ms、native 167ms）。设备持久化确认 v24 与 v26 除版本号外逐字段完全相同，3 个固定 GeoSite 引用保留；不触碰用户网络/原版、未提交推送。
+- 定向 JVM 与常规 regression.sh 全 PASS；native/JNI/TUN 未因 App 保存逻辑修改重新跑 full，之前完整复跑 PASS。此处测量仅保存路径，不代表启动性能或电量指标。
+
+## 2026-12-21 资源性能首轮 ABBA
+- 见 [真机资源基准](2026-12-21-direct-core-resource-benchmark.md)。四轮完整、同出口、每轮 12 MiB；新内核 VPN 传输 CPU 时间约 -18%，VPN PSS 约 2.5 倍（123→307 MiB），全 App 247→432 MiB。性能验收未完成：优先定位/优化内存，随后启动延迟、高吞吐与电量测试。USB 充电下未推断真实耗电，Wi-Fi/VPN/节点均恢复。
+
+## 2026-12-21 新内核内存根因定位
+- [内存诊断](2026-12-21-direct-core-memory-diagnosis.md)：真机60秒空闲 VPN PSS 136→244 MiB，主要差异在 Unknown 分类。真实108,260条公开规则 host profile：存活堆76.5 MiB，双份展开/索引占抽样90.5%；临时副本释放重复数组后39.1 MiB（-49%）。预检、启动合计约673 MiB累计分配。下一步轻量索引与共享出口、编译缓存；产品代码未改，不声称手机性能已修复。
+
+## 2026-12-21 内存与启动重复编译优化
+- [优化与真机ABBA](2026-12-21-direct-core-memory-optimization.md)：直接构建索引、共享出口、预分配，真实GeoSite存活堆76.5→16.1MiB；预检+启动累计分配673→193MiB；实际启动只完整编译一次（跨进程磁盘编译缓存未做）。Go race/vet、373 Android单测、各host gate通过；首次JNI/TUN历史间歇XUDP第二轮超时，原样复跑通过。APK USB安装后同出口ABBA全部12 MiB成功：新VPN PSS307.5→167.9MiB，旧同期135.3；60秒空闲新244→142MiB，旧136MiB。真实耗电、峰值吞吐与启动总耗时仍待验收。

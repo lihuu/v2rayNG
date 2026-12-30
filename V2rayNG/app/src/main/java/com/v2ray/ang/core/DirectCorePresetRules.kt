@@ -1,6 +1,10 @@
 package com.v2ray.ang.core
 
 import android.content.Context
+import com.v2ray.ang.AppConfig
+import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.util.LogUtil
 import com.google.gson.JsonParser
 import java.net.InetAddress
 import java.util.Locale
@@ -13,6 +17,65 @@ internal object DirectCorePresetRules {
     const val WHITE = "custom_routing_white"
     const val GLOBAL = "custom_routing_global"
     data class Preset(val text: String, val ruleSets: List<DirectCoreRuleSet>)
+
+    /** Only seed a genuinely empty local configuration. Persist a draft even if no
+     * node exists at first launch; validation then promotes a bound draft explicitly.
+     */
+    @Synchronized
+    internal fun initializeIfAbsent(
+        repository: DirectCoreRulesRepository,
+        createContent: () -> DirectCoreRuleContent,
+        validate: (DirectCoreRuleSnapshot) -> DirectCoreValidationResult,
+    ): DirectCoreRulesState {
+        val state = repository.load()
+        if (state.draft != null || state.pending != null || state.lastSuccessful != null) return state
+        val content = createContent()
+        if (content.bindings.isNotEmpty() && content.bindings.all { it.guid.isNotBlank() }) {
+            val queued = repository.queuePending(content, validate)
+            if (queued is DirectCoreRuleQueueResult.Accepted) return queued.state
+        }
+        return when (val saved = repository.saveDraft(content)) {
+            is DirectCoreRuleDraftResult.Success -> saved.state
+            is DirectCoreRuleDraftResult.Failure -> saved.state
+        }
+    }
+
+    /** Called off the main thread from the independent package startup and editor. */
+    @Synchronized
+    fun ensureInitialized(context: Context): DirectCoreRulesState {
+        val repository = DirectCoreRulesRepository()
+        if (!DirectCoreTestSelection.isAvailable()) return repository.load()
+        return try {
+            // A malformed persisted record is not a fresh installation. Retain it
+            // rather than silently replacing potentially recoverable user data.
+            val rawEditor = MmkvManager.decodeSettingsString(MmkvDirectCoreRulesPersistence.KEY_EDITOR)
+            val rawActivation = MmkvManager.decodeSettingsString(MmkvDirectCoreRulesPersistence.KEY_ACTIVATION)
+            if ((rawEditor != null && DirectCoreRulesCodec.decodeEditor(rawEditor) == null) ||
+                (rawActivation != null && DirectCoreRulesCodec.decodeActivation(rawActivation) == null)) {
+                LogUtil.e(AppConfig.TAG, "direct-core: invalid stored routing configuration; automatic initialization skipped")
+                return repository.load()
+            }
+            initializeIfAbsent(repository, createContent = {
+                val preset = load(context, WHITE)
+                val selectedGuid = MmkvManager.getSelectServer()
+                val bindings = listOf(DirectCorePolicyBinding(DEFAULT_ALIAS, selectedGuid.orEmpty()))
+                DirectCoreRuleContent(
+                    ruleText = preset.text,
+                    ruleSets = preset.ruleSets,
+                    bindings = bindings,
+                    dnsUpstream = SettingsManager.getDomesticDnsServers().firstNotNullOfOrNull {
+                        DirectCoreProfileMapper.normalizeUpstreamOrNull(it)
+                    } ?: "1.1.1.1:53",
+                    mtu = SettingsManager.getVpnMtu(),
+                )
+            }, validate = { candidate ->
+                DirectCoreRuleEngine.validateCandidate(candidate, AndroidDirectCoreNodeRepository, AndroidDirectCoreInspector)
+            })
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "direct-core: failed to initialize local routing rules", e)
+            repository.load()
+        }
+    }
 
     fun load(context: Context, name: String): Preset {
         require(name == WHITE || name == GLOBAL)
@@ -157,17 +220,4 @@ internal object DirectCorePresetRules {
         error("Missing GeoIP classification: $target")
     }
 
-    fun isOriginalPreset(context: Context, text: String): Boolean = try {
-        listOf(WHITE, GLOBAL).any { load(context, it).text.trim() == text.trim() }
-    } catch (_: Exception) {
-        false
-    }
-
-    fun isOldTestDraft(snapshot: DirectCoreRuleSnapshot?): Boolean {
-        if (snapshot == null) return true
-        val text = snapshot.ruleText.trim()
-        return snapshot.bindings.size <= 1 && snapshot.ruleSets.isEmpty() &&
-            (text == "DOMAIN-SUFFIX,example.com,REJECT\nFINAL,TEST_PROXY" ||
-                text == DirectCoreLanRules.defaultRuleText().trim())
-    }
 }

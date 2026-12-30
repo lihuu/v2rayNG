@@ -28,47 +28,10 @@ func addPrefixRule(m map[netip.Prefix][]orderedRule, prefix netip.Prefix, r orde
 	m[prefix] = list
 }
 
-// buildIndexes compiles exact and suffix domain rules, CIDR rules and
-// port/network-only rules into lookup indexes. Keyword and regexp rules stay
-// ordered and are only scanned until an indexed rule proves an earlier match.
-func (e *Engine) buildIndexes() {
-	e.domainExact = make(map[string][]orderedRule)
-	e.domainSuffix = make(map[string][]orderedRule)
-	e.domainOther = nil
-	e.ipV4 = make(map[netip.Prefix][]orderedRule)
-	e.ipV6 = make(map[netip.Prefix][]orderedRule)
-
-	for _, r := range e.domainRules {
-		if r.never {
-			continue
-		}
-		or := orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source}
-		switch {
-		case r.re != nil || r.keyword:
-			e.domainOther = append(e.domainOther, r)
-		case r.suffix:
-			addStringRule(e.domainSuffix, r.value, or)
-		default:
-			addStringRule(e.domainExact, r.value, or)
-		}
-	}
-	sort.SliceStable(e.domainOther, func(i, j int) bool {
-		return e.domainOther[i].order < e.domainOther[j].order
-	})
-	for _, r := range e.ipRules {
-		if r.never {
-			continue
-		}
-		or := orderedRule{order: r.order, dest: r.dest, limit: r.limit, source: r.source}
-		if r.prefix.Addr().Is4() {
-			addPrefixRule(e.ipV4, r.prefix, or)
-		} else {
-			addPrefixRule(e.ipV6, r.prefix, or)
-		}
-	}
-	sort.SliceStable(e.genericRules, func(i, j int) bool {
-		return e.genericRules[i].order < e.genericRules[j].order
-	})
+// sortRuleIndexes preserves source order for non-indexed matches.
+func (e *Engine) sortRuleIndexes() {
+	sort.SliceStable(e.domainOther, func(i, j int) bool { return e.domainOther[i].order < e.domainOther[j].order })
+	sort.SliceStable(e.genericRules, func(i, j int) bool { return e.genericRules[i].order < e.genericRules[j].order })
 }
 
 func firstListedMatch(list []orderedRule, network string, port, bestOrder int) (orderedRule, bool) {
@@ -127,7 +90,7 @@ func (e *Engine) matchDomainDecision(name, network string, port int, anyLimit bo
 	consider := func(r orderedRule) {
 		if r.order < bestOrder {
 			bestOrder = r.order
-			best = matchDecision{dest: r.dest, source: r.source, order: r.order, matched: true}
+			best = matchDecision{dest: *r.dest, source: r.source, order: r.order, matched: true}
 			found = true
 		}
 	}
@@ -263,7 +226,7 @@ func (e *Engine) matchDomainPotential(name string, beforeOrder int) (matchDecisi
 	consider := func(r orderedRule) {
 		if r.order < bestOrder {
 			bestOrder = r.order
-			best = matchDecision{dest: r.dest, source: r.source, order: r.order, matched: true}
+			best = matchDecision{dest: *r.dest, source: r.source, order: r.order, matched: true}
 			found = true
 		}
 	}
@@ -333,7 +296,7 @@ func (e *Engine) matchIPDecision(addr netip.Addr, network string, port int) matc
 	consider := func(r orderedRule) {
 		if r.order < bestOrder {
 			bestOrder = r.order
-			best = matchDecision{dest: r.dest, source: r.source, order: r.order, matched: true}
+			best = matchDecision{dest: *r.dest, source: r.source, order: r.order, matched: true}
 			found = true
 		}
 	}

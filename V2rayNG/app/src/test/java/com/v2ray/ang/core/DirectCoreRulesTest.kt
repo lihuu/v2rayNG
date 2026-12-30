@@ -473,7 +473,7 @@ class DirectCoreRulesTest {
                 "guid-new" to record("guid-new", profile("B", "192.0.2.6")),
             )
         )
-        val result = DirectCoreConfigPlanner.prepareRuleSession(old, repo, FakeInspector())
+        val result = DirectCoreConfigPlanner.prepareRuleSession(old, repo)
         assertTrue(result is DirectCoreSnapshotResult.Failure)
         assertTrue((result as DirectCoreSnapshotResult.Failure).message.contains("missing or was replaced"))
         assertEquals(old, DirectCoreRulesRepository(persistence).load().lastSuccessful)
@@ -521,6 +521,57 @@ class DirectCoreRulesTest {
     }
 
     @Test
+    fun explicitChainResolvesStableMembersAndUsesShadowsocksLanding() {
+        val first = profile("首跳")
+        val landing = ProfileItem.create(EConfigType.SHADOWSOCKS).apply {
+            remarks = "落地"
+            server = "landing.example"
+            serverPort = "8388"
+            method = "aes-256-gcm"
+            password = "fixture-password"
+            network = "tcp"
+            security = "none"
+        }
+        val chain = ProfileItem.create(EConfigType.PROXYCHAIN).apply {
+            remarks = "两跳"
+            proxyChainProfileList = listOf("首跳", "落地")
+        }
+        val repo = FakeRepository(linkedMapOf(
+            "first-guid" to record("first-guid", first),
+            "landing-guid" to record("landing-guid", landing),
+            "chain-guid" to record("chain-guid", chain),
+        ))
+        val snapshot = snapshotA(bindings = listOf(DirectCorePolicyBinding("默认代理", "chain-guid")))
+        val (profiles, error) = DirectCoreRuleEngine.resolveBindingProfiles(snapshot, repo)
+        assertNull(error)
+        assertEquals(listOf("first-guid", "landing-guid"), profiles["chain-guid"]?.proxyChainProfileList)
+        assertEquals(listOf("首跳", "落地"), chain.proxyChainProfileList)
+        val mapped = DirectCoreRuleEngine.buildActivationConfig(snapshot, profiles, endpointResolver = null)
+        assertTrue(mapped is DirectCoreProfileMapper.Result.Success)
+        val root = JsonParser.parseString((mapped as DirectCoreProfileMapper.Result.Success).json).asJsonObject
+        val hops = root.getAsJsonArray("outbounds")
+        assertEquals(2, hops.size())
+        val hop1 = hops[0].asJsonObject
+        val hop2 = hops[1].asJsonObject
+        assertEquals(hop1.get("name").asString, hop2.get("via").asString)
+        assertEquals("shadowsocks", hop2.get("protocol").asString)
+        assertEquals("landing.example", hop2.get("server").asString)
+        assertEquals("aes-256-gcm", hop2.get("method").asString)
+        assertEquals(hop2.get("name").asString, root.getAsJsonObject("groups").get("默认代理").asString)
+        // User-facing chains support exactly two hops, without truncating old data.
+        chain.proxyChainProfileList = listOf("首跳", "落地", "第三跳")
+        assertTrue(DirectCoreRuleEngine.resolveBindingProfiles(snapshot, repo).second.orEmpty().contains("exactly 2"))
+        assertEquals(3, chain.proxyChainProfileList?.size)
+        chain.proxyChainProfileList = listOf("首跳", "落地")
+        // Missing or duplicate remarks must not shorten a path.
+        repo.records.remove("landing-guid")
+        assertTrue(DirectCoreRuleEngine.resolveBindingProfiles(snapshot, repo).second.orEmpty().contains("missing"))
+        repo.records["landing-guid"] = record("landing-guid", landing)
+        chain.proxyChainProfileList = listOf("首跳", "首跳")
+        assertTrue(DirectCoreRuleEngine.resolveBindingProfiles(snapshot, repo).second.orEmpty().contains("duplicate"))
+    }
+
+    @Test
     fun implicitSubscriptionChainAndBrowserDialerAreExplicitFailures() {
         val subscription = SubscriptionItem().apply {
             prevProfile = "front-node"
@@ -564,7 +615,10 @@ class DirectCoreRulesTest {
             DirectCorePolicyBinding("AI服务", "guid-a"),
             DirectCorePolicyBinding("默认代理", "guid-b"),
         ))
-        val session = DirectCoreConfigPlanner.prepareRuleSession(snapshot, repo, inspector)
+        assertTrue(DirectCoreRuleEngine.validateCandidate(snapshot, repo, inspector) is DirectCoreValidationResult.Valid)
+        assertEquals(1, inspector.preflightCalls)
+        val session = DirectCoreConfigPlanner.prepareRuleSession(snapshot, repo)
+        assertEquals(1, inspector.preflightCalls, "activation preparation must not compile rules before native start")
         assertTrue(session is DirectCoreSnapshotResult.Success)
         val sessionSnapshot = (session as DirectCoreSnapshotResult.Success).snapshot
         assertEquals(DirectCoreGateMode.RULE_TEXT, sessionSnapshot.mode)
@@ -822,6 +876,29 @@ class DirectCoreRulesTest {
     }
 
     @Test
+    fun initialActivationReusesFrozenGeoSitePathsButReloadRevalidates() {
+        val repo = FakeRepository(linkedMapOf("guid-a" to record("guid-a", profile("A"))))
+        val provider = FakeGeoSiteProvider()
+        val rule = snapshotA(bindings = listOf(DirectCorePolicyBinding("默认代理", "guid-a"))).copy(
+            ruleText = "GEOSITE,google,DIRECT\nFINAL,默认代理\n",
+        )
+        val session = (DirectCoreConfigPlanner.prepareRuleSession(rule, repo, provider)
+            as DirectCoreSnapshotResult.Success).snapshot
+        assertEquals(1, provider.calls)
+        val initial = DirectCoreConfigPlanner.buildIndependent(session, geositeProvider = provider, initialActivation = true)
+        assertTrue(initial is DirectCoreProfileMapper.Result.Success)
+        assertEquals(1, provider.calls, "initial activation must not reread already verified materialization")
+        val file = JsonParser.parseString((initial as DirectCoreProfileMapper.Result.Success).json)
+            .asJsonObject.getAsJsonObject("ruleSetFiles").getAsJsonObject("geosite:google")
+        assertEquals(session.ruleSnapshot!!.geositeRefs.single().bodySha256, file.get("sha256").asString)
+        assertTrue(java.nio.file.Files.isRegularFile(java.nio.file.Path.of(file.get("path").asString)))
+        provider.fail = "direct-core: materialized geosite rule set missing or corrupt"
+        val reload = DirectCoreConfigPlanner.buildIndependent(session, geositeProvider = provider)
+        assertTrue(reload is DirectCoreProfileMapper.Result.Failure)
+        assertEquals(2, provider.calls)
+    }
+
+    @Test
     fun geositeReferenceExtractorPreservesAttributesAndCategoryNames() {
         val text = """
             [Rule]
@@ -883,7 +960,7 @@ class DirectCoreRulesTest {
 
         // Activation re-verifies pinned refs via provider, not a new current source.
         val sessionResult = DirectCoreConfigPlanner.prepareRuleSession(
-            accepted.snapshot, repo, inspector, provider
+            accepted.snapshot, repo, provider
         )
         assertTrue(sessionResult is DirectCoreSnapshotResult.Success)
         val session = (sessionResult as DirectCoreSnapshotResult.Success).snapshot
@@ -903,6 +980,45 @@ class DirectCoreRulesTest {
         val failed = DirectCoreConfigPlanner.buildIndependent(session, geositeProvider = provider)
         assertTrue(failed is DirectCoreProfileMapper.Result.Failure)
         assertTrue((failed as DirectCoreProfileMapper.Result.Failure).message.contains("materialized geosite"))
+    }
+
+    @Test
+    fun unchangedSaveSkipsNewVersionAndEditedRulesKeepPinnedGeoSite() {
+        val repo = FakeRepository(linkedMapOf(
+            "guid-a" to record("guid-a", profile("A")),
+        ))
+        val inspector = FakeInspector()
+        val provider = FakeGeoSiteProvider()
+        val persistence = MemoryPersistence()
+        val store = DirectCoreRulesRepository(persistence)
+        val initial = content(
+            ruleText = "GEOSITE,google@cn,默认代理\nFINAL,默认代理\n",
+            bindings = listOf(DirectCorePolicyBinding("默认代理", "guid-a")),
+        )
+        fun save(c: DirectCoreRuleContent) = store.queuePending(c) { candidate ->
+            DirectCoreRuleEngine.validateCandidate(candidate, repo, inspector, provider)
+        } as DirectCoreRuleQueueResult.Accepted
+        val first = save(initial)
+        val pinned = first.snapshot.geositeRefs
+        assertEquals(1, pinned.size)
+        val prior = first.snapshot.content()
+        assertEquals(pinned, prior.geositeRefs)
+        val beforeWrites = persistence.editorWrites
+        val beforeCalls = inspector.preflightCalls
+        assertNotNull(store.unchangedCandidate(prior))
+        assertEquals(beforeWrites, persistence.editorWrites)
+        assertEquals(beforeCalls, inspector.preflightCalls)
+        val edit = prior.copy(ruleText = "# changed priority\n" + prior.ruleText)
+        assertNull(store.unchangedCandidate(edit))
+        val second = save(edit)
+        assertEquals(pinned, provider.lastPinned)
+        assertEquals(pinned, second.snapshot.geositeRefs)
+        assertEquals(first.snapshot.version + 1, second.snapshot.version)
+        // Manual update intentionally clears the references and must revalidate.
+        val refresh = second.snapshot.content().copy(geositeRefs = emptyList())
+        assertNull(store.unchangedCandidate(refresh))
+        save(refresh)
+        assertTrue(provider.lastPinned.isEmpty())
     }
 
     @Test

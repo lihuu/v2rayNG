@@ -689,4 +689,11 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">استيراد القواعد المخصصة القديمة</string>
+    <string name="direct_core_import_legacy_result">تم الاستيراد: %1$d؛ تم التخطي: %2$d. احفظ للتطبيق عند الاتصال التالي.</string>
+    <string name="direct_core_import_legacy_error">فشل استيراد القواعد القديمة. تم الاحتفاظ بالقواعد الحالية.</string>
+    <string name="direct_core_rule_conditions">شروط المطابقة</string>
+    <string name="direct_core_rule_condition_help">شرط واحد في كل سطر، مثل DOMAIN-SUFFIX,example.com. تستخدم جميع الشروط مخرج هذه البطاقة.</string>
+    <string name="direct_core_rule_source_locked">شروط المصدر للقراءة فقط. غيّر المخرج أو الترتيب، أو أضف قاعدة يدوية قبل البطاقة.</string>
+    <string name="direct_core_add_override_before">إضافة استثناء قبل القاعدة</string>
 </resources>

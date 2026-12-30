@@ -132,7 +132,9 @@ class SubscriptionUpdateService : Service() {
             AngConfigManager.updateConfigViaSub(sub)
         }
 
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_AUTO_TEST_AFTER_UPDATE_SUBSCRIPTION, false)) {
+        // An unsupported real-delay test is not evidence of an invalid subscription node.
+        if (CoreNativeManager.supportsLegacyRuntime &&
+            MmkvManager.decodeSettingsBool(AppConfig.PREF_AUTO_TEST_AFTER_UPDATE_SUBSCRIPTION, false)) {
             testSubscriptionServers(sub)
 
             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_AUTO_REMOVE_INVALID_AFTER_TEST, false)) {

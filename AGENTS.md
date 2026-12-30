@@ -211,3 +211,34 @@ For development on the personal `codex/direct-core` branch with the independent
   report concrete milestones and blockers promptly, then deliver the verified result proactively.
 - This workflow is development-specific. It does not replace required release, security, or
   integration acceptance gates or authorize commits/pushes to remote branches.
+
+<!-- LOCAL INSTRUCTIONS - START -->
+## Personal direct-core branch: mandatory regression-first delivery (2026-12-21)
+
+This is a project-level requirement for **every coding agent**, regardless of model or harness.
+Read this guide and [the acceptance matrix](docs/direct-core-regression-gate.md) before editing.
+The existing product handoff is the requirements baseline; neither a passing build nor a single
+successful connection is product acceptance.
+
+1. Before changes, identify branch, worktree, baseline commit, affected behavior, acceptance
+   IDs and test gaps. Preserve current user changes and the original app.
+2. For defects, reproduce with a failing automated test wherever possible; record the actual
+   failure and expected behavior. If a device-only failure cannot yet be reproduced, mark it
+   unresolved rather than guessing or declaring success. For new behavior, add failing tests
+   before implementation. Never weaken assertions to get green.
+3. Run the targeted test during iteration, then `bash direct-core/checks/regression.sh` before
+   integration. Run `--full` at stage acceptance, including the native/JNI/TUN tests. Record
+   every FAIL, SKIP and NOT RUN; a skip is not a pass. Fix failures and rerun affected tests
+   plus the regression gate. Do not bypass test failures by changing configuration or fallback.
+4. Native/Android boundary or networking changes require controlled real-device evidence against
+   the matrix: Wi-Fi and cellular, LAN and internet, DNS, rule ordering, VPN restart, settings
+   restore and route attribution. Test the exact final installed APK and restored configuration
+   again. If manual device testing is unavailable, report NOT RUN and keep the stage open.
+5. Commit only after changed behavior is verified; an explicitly authorized WIP commit must be
+   identified as WIP. No claim of full acceptance until the entire applicable matrix passes.
+   Report commands, test failures/skips, APK SHA, tested snapshot, environment and remaining
+   gaps; no credentials or private network endpoints in reports. User is not the routine tester.
+6. Keep the fast ARM64 install loop above, without persistent Gradle/Kotlin daemon. Do not
+   alter active VPN, Wi-Fi, lockscreen, home gateway or original package without authorization.
+   Do not introduce features during a regression incident; first restore verified behavior.
+<!-- LOCAL INSTRUCTIONS - END -->

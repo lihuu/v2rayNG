@@ -16,12 +16,10 @@ import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.contracts.Tun2SocksControl
-import com.v2ray.ang.core.AndroidDirectCoreInspector
 import com.v2ray.ang.core.AndroidDirectCoreNodeRepository
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.core.DirectCoreConfigPlanner
 import com.v2ray.ang.core.DirectCoreProfileMapper
-import com.v2ray.ang.core.DirectCorePresetRules
 import com.v2ray.ang.core.DirectCoreRulesRepository
 import com.v2ray.ang.core.DirectCoreSessionSnapshot
 import com.v2ray.ang.core.DirectCoreSnapshotResult
@@ -123,8 +121,10 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "start_command")
         NotificationManager.ensureForeground()
         if (DirectCoreTestSelection.isAvailable()) {
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "foreground_ready")
             return handleIndependentTestStart(intent)
         }
         if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
@@ -209,7 +209,6 @@ class CoreVpnService : VpnService(), ServiceControl {
             DirectCoreConfigPlanner.prepareRuleSession(
                 ruleSnapshot = candidate,
                 repository = AndroidDirectCoreNodeRepository,
-                inspector = AndroidDirectCoreInspector,
             )
         }
         val snapshot = when (snapshotResult) {
@@ -229,6 +228,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             }
         }
         directSnapshot = snapshot
+        if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "candidate_ready")
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received, independent test start")
         if (!setupVpnService()) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: independent VPN setup failed mode=VPN phase=start")
@@ -396,14 +396,9 @@ class CoreVpnService : VpnService(), ServiceControl {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: independent snapshot missing mode=VPN phase=configure")
             return false
         }
-        // The original presets expect OS-level LAN bypass by default. Custom rule text
-        // and blank comparison retain full TUN capture; never bypass a custom REJECT.
-        val presetLanBypass = snapshot.ruleSnapshot?.let {
-            DirectCorePresetRules.isOriginalPreset(this, it.ruleText)
-        } == true && MmkvManager.decodeSettingsString(
-            AppConfig.PREF_VPN_BYPASS_LAN, AppConfig.DEFAULT_VPN_BYPASS_LAN
-        ) != "2"
-        val plan = when (val result = DirectCoreVpnPolicy.independentInterfacePlan(snapshot.mtu, presetLanBypass)) {
+        // Independent rule ordering is authoritative, including private addresses.
+        // No hidden OS bypass based on whether the saved text matches a shipped preset.
+        val plan = when (val result = DirectCoreVpnPolicy.independentInterfacePlan(snapshot.mtu)) {
             is DirectCoreVpnPlanResult.Success -> result.plan
             is DirectCoreVpnPlanResult.Failure -> {
                 LogUtil.e(AppConfig.TAG, "StartCore-VPN: ${result.message} mode=VPN phase=configure")
@@ -428,7 +423,9 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
 
         return try {
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "tun_establish_begin")
             val established = DirectCoreVpn.establishGuarded(builder, this)
+            if (BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "tun_establish_end")
             if (established == null) {
                 if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
                     android.util.Log.e("DirectCoreTest", "Independent VPN interface establish returned null")
@@ -440,7 +437,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             vpnInterfaceOpen = true
             directCoreInterface = true
             if (BuildConfig.DIRECT_CORE_TEST_BUILD) {
-                android.util.Log.i("DirectCoreTest", "Independent VPN interface established: dual-stack lanBypass=$presetLanBypass")
+                android.util.Log.i("DirectCoreTest", "Independent VPN interface established: dual-stack lanBypass=${plan.bypassLan}")
             }
             isRunning = true
             return true

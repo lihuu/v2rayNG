@@ -683,4 +683,11 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">Köhnə fərdi qaydaları idxal et</string>
+    <string name="direct_core_import_legacy_result">İdxal edildi: %1$d; ötürüldü: %2$d. Növbəti qoşulmada tətbiq etmək üçün yadda saxlayın.</string>
+    <string name="direct_core_import_legacy_error">Köhnə qaydalar idxal edilmədi. Mövcud qaydalar saxlanıldı.</string>
+    <string name="direct_core_rule_conditions">Uyğunluq şərtləri</string>
+    <string name="direct_core_rule_condition_help">Hər sətirdə bir şərt, məsələn DOMAIN-SUFFIX,example.com. Bütün şərtlər bu kartın çıxışından istifadə edir.</string>
+    <string name="direct_core_rule_source_locked">Mənbə şərtləri yalnız oxunur. Çıxışı və sıranı dəyişin və ya əvvəl əl qaydası əlavə edin.</string>
+    <string name="direct_core_add_override_before">Bu qaydadan əvvəl istisna əlavə et</string>
 </resources>

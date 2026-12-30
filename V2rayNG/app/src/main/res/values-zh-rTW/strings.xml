@@ -679,4 +679,11 @@
     <string name="server_proxy_chain_order_help">第 1 項為首跳，最後一項為落地。</string>
     <string name="profile_remarks_reserved">名稱不能使用 proxy、direct 或 block</string>
     <string name="profile_remarks_conflict">已有其他節點或鏈使用該名稱，請重新命名</string>
+    <string name="direct_core_import_legacy_rules">匯入舊版自訂規則</string>
+    <string name="direct_core_import_legacy_result">已匯入 %1$d 條，略過 %2$d 條。儲存後下次連線生效。</string>
+    <string name="direct_core_import_legacy_error">舊版規則匯入失敗，既有規則未修改。</string>
+    <string name="direct_core_rule_conditions">比對條件</string>
+    <string name="direct_core_rule_condition_help">每行一個條件，例如網域後綴 domain:example.com、精確網域 full:example.com 或 IP-CIDR,10.0.0.0/8。任一條件命中均使用本卡片出口。</string>
+    <string name="direct_core_rule_source_locked">規則集來源的條件唯讀。可調整出口與順序；如需例外，請在本規則前新增手動規則。</string>
+    <string name="direct_core_add_override_before">在此規則前新增覆寫規則</string>
 </resources>

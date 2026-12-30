@@ -681,4 +681,11 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">পুরোনো কাস্টম নিয়ম আমদানি করুন</string>
+    <string name="direct_core_import_legacy_result">আমদানি হয়েছে: %1$d; বাদ পড়েছে: %2$d। পরবর্তী সংযোগে প্রয়োগ করতে সংরক্ষণ করুন।</string>
+    <string name="direct_core_import_legacy_error">পুরোনো নিয়ম আমদানি ব্যর্থ হয়েছে। বর্তমান নিয়ম অক্ষত আছে।</string>
+    <string name="direct_core_rule_conditions">মিলের শর্ত</string>
+    <string name="direct_core_rule_condition_help">প্রতি লাইনে একটি শর্ত, যেমন DOMAIN-SUFFIX,example.com। সব শর্ত এই কার্ডের আউটবাউন্ড ব্যবহার করে।</string>
+    <string name="direct_core_rule_source_locked">উৎসের শর্ত শুধু পড়া যায়। আউটবাউন্ড বা ক্রম বদলান, অথবা আগে হাতে নিয়ম যোগ করুন।</string>
+    <string name="direct_core_add_override_before">এই নিয়মের আগে ব্যতিক্রম যোগ করুন</string>
 </resources>

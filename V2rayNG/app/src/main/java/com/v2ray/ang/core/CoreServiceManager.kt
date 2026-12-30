@@ -39,9 +39,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import libv2ray.CoreCallbackHandler
-import libv2ray.CoreController
-import libv2ray.ProcessFinder
 import java.lang.ref.SoftReference
 import java.net.InetSocketAddress
 import java.util.concurrent.Callable
@@ -56,7 +53,7 @@ object CoreServiceManager {
 
     // Legacy Xray controller is created only when a legacy path is actually used. The
     // independent directtest package must never initialize the old native runtime.
-    private val coreController: CoreController by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    private val coreController: LegacyCoreController by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         CoreNativeManager.newCoreController(CoreCallback())
     }
     private val mMsgReceive = ReceiveMessageHandler()
@@ -91,8 +88,9 @@ object CoreServiceManager {
             val service = value?.get()?.getService()
             CoreNativeManager.initCoreEnv(service)
             if (service != null && processFinder == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                processFinder = XrayProcessFinder(service)
-                coreController.registerProcessFinder(processFinder)
+                val finder = XrayProcessFinder(service)
+                processFinder = finder
+                coreController.registerProcessFinder(finder)
             }
         }
 
@@ -393,16 +391,29 @@ object CoreServiceManager {
                     throw IllegalStateException("direct-core: start cancelled")
                 }
                 val buildConfig: (DirectCoreSessionSnapshot) -> DirectCoreProfileMapper.Result = { active ->
-                    DirectCoreConfigPlanner.buildIndependent(
+                    val delegate = AndroidDirectCoreEndpointResolver(service)
+                    val resolver = object : DirectCoreEndpointResolver {
+                        override fun resolve(host: String, timeoutMillis: Long, isCancelled: () -> Boolean): DirectCoreResolveResult {
+                            val start = System.nanoTime()
+                            return try { delegate.resolve(host, timeoutMillis, isCancelled) }
+                            finally { if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "endpoint_dns_ms=" + (System.nanoTime() - start) / 1_000_000) }
+                        }
+                    }
+                    if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "activation_config_begin")
+                    val built = DirectCoreConfigPlanner.buildIndependent(
                         snapshot = active,
-                        endpointResolver = AndroidDirectCoreEndpointResolver(service),
+                        endpointResolver = resolver,
                         isCancelled = { Thread.currentThread().isInterrupted },
+                        initialActivation = !isReload,
                     )
+                    if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "activation_config_end")
+                    built
                 }
                 if (isReload) {
                     directIndependentController.reload(pfd.fd, diagnosticsEnabled, buildConfig)
                 } else {
                     val started = directIndependentController.start(snapshot, pfd.fd, diagnosticsEnabled, buildConfig)
+                    if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "native_start_returned success=" + (started is DirectCoreStartResult.Success))
                     if (started is DirectCoreStartResult.Success &&
                         snapshot.mode == DirectCoreGateMode.RULE_TEXT
                     ) {
@@ -438,6 +449,7 @@ object CoreServiceManager {
         if (DirectCoreTestSelection.isAvailable()) {
             startDirectCoreDiagnosticsLogging()
         }
+        if (com.v2ray.ang.BuildConfig.DIRECT_CORE_TEST_BUILD) android.util.Log.i("DirectCorePerf", "ready")
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Independent direct-core backend started")
     }
 
@@ -834,7 +846,7 @@ object CoreServiceManager {
      * Core callback handler implementation for handling V2Ray core events.
      * Handles startup, shutdown, socket protection, and status emission.
      */
-    private class CoreCallback : CoreCallbackHandler {
+    private class CoreCallback : LegacyCoreCallback {
         /**
          * Called when V2Ray core starts up.
          * @return 0 for success, any other value for failure.
@@ -869,7 +881,7 @@ object CoreServiceManager {
      * Process finder implementation for Xray core.
      * Uses ConnectivityManager to find the owning UID of a connection based on network parameters.
      */
-    private class XrayProcessFinder(context: Context) : ProcessFinder {
+    private class XrayProcessFinder(context: Context) : LegacyProcessFinder {
         private val cm: ConnectivityManager? = context.getSystemService(ConnectivityManager::class.java)
 
         override fun findProcessByConnection(network: String, srcIP: String, srcPort: Long, destIP: String, destPort: Long): Long {

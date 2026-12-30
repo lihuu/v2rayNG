@@ -4,7 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,6 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,23 +42,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import com.v2ray.ang.ui.mobile.compose.SettingsSwitchItem
+import com.v2ray.ang.ui.mobile.compose.SettingsEditItem
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.AndroidDirectCoreGeoSiteProvider
 import com.v2ray.ang.core.AndroidDirectCoreInspector
 import com.v2ray.ang.core.AndroidDirectCoreNodeRepository
 import com.v2ray.ang.core.DirectCoreGeoSiteUpdateResult
 import com.v2ray.ang.core.DirectCoreExplainReport
 import com.v2ray.ang.core.DirectCoreLanRules
+import com.v2ray.ang.core.DirectCoreLegacyRuleImport
 import com.v2ray.ang.core.DirectCorePolicyBinding
 import com.v2ray.ang.core.DirectCorePreflightReport
 import com.v2ray.ang.core.DirectCorePreviewResult
 import com.v2ray.ang.core.DirectCoreProfileMapper
 import com.v2ray.ang.core.DirectCorePresetRules
 import com.v2ray.ang.core.DirectCoreRuleContent
-import com.v2ray.ang.core.DirectCoreRuleDraftResult
 import com.v2ray.ang.core.DirectCoreRuleEngine
 import com.v2ray.ang.core.DirectCoreRuleQueueResult
 import com.v2ray.ang.core.DirectCoreRuleSet
@@ -72,8 +79,7 @@ import com.v2ray.ang.ui.mobile.compose.PreferenceGroupHeader
 import com.v2ray.ang.ui.mobile.compose.EmeraldRadii
 import com.v2ray.ang.ui.mobile.compose.EmeraldSpacing
 import com.v2ray.ang.ui.mobile.compose.LocalEmeraldPalette
-import com.v2ray.ang.ui.mobile.compose.SelectListDialog
-import com.v2ray.ang.util.Utils
+import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,7 +87,7 @@ import kotlinx.coroutines.withContext
 internal enum class DirectCoreRulePage(val title: String) {
     OVERVIEW("分流策略与规则"),
     CORE("核心选项"),
-    RULES("自定义规则与出口"),
+    ORDER(""),
     GEO("Geo 资源"),
     PREVIEW("分流预览");
 
@@ -89,14 +95,14 @@ internal enum class DirectCoreRulePage(val title: String) {
     fun back(): DirectCoreRulePage? = if (showsOverview) null else OVERVIEW
 }
 
-private data class DirectCoreNodeChoice(
+internal data class DirectCoreNodeChoice(
     val guid: String,
     val label: String,
 )
 
 /**
  * Minimal independent text-rule editor used only by the standalone directtest package.
- * Legacy RulesetItem / Xray configuration is never read or written here.
+ * Legacy RulesetItem is read only by the explicit import action; Xray is never invoked.
  */
 @Composable
 fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
@@ -141,7 +147,6 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
             loadNodeChoices()
         )
     }
-    var pickerBindingIndex by remember { mutableStateOf(-1) }
     var previewHost by remember { mutableStateOf("") }
     var previewPort by remember { mutableStateOf("443") }
     var previewNetwork by remember { mutableStateOf("tcp") }
@@ -149,17 +154,23 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
     var previewError by remember { mutableStateOf("") }
     var preflightReport by remember { mutableStateOf<DirectCorePreflightReport?>(null) }
     var statusMessage by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(initialSnapshot == null) }
     var panel by remember { mutableStateOf(DirectCoreRulePage.OVERVIEW) }
-    var showPresetPicker by remember { mutableStateOf(false) }
-    var whitePresetText by remember { mutableStateOf<String?>(null) }
-    var globalPresetText by remember { mutableStateOf<String?>(null) }
+    var addRuleRequest by remember { mutableStateOf(0L) }
+    var showRuleMenu by remember { mutableStateOf(false) }
     var geoSiteStatus by remember { mutableStateOf(AndroidDirectCoreGeoSiteProvider.status()) }
+
+    fun usedBindings(): List<DirectCorePolicyBinding> {
+        val rows = DirectCoreOrderedRules.parse(ruleText).rows
+        if (rows.any { it.policy == null }) return bindings
+        val used = rows.mapNotNull { it.policy }
+        return bindings.filter { binding -> used.any { it.equals(binding.alias, true) } }
+    }
 
     fun currentContent(): DirectCoreRuleContent = DirectCoreRuleContent(
         ruleText = ruleText,
         ruleSets = ruleSets,
-        bindings = bindings,
+        bindings = usedBindings(),
         dnsUpstream = dnsUpstream.trim(),
         mtu = mtuText.trim().toIntOrNull() ?: -1,
         fakeIP = fakeIP,
@@ -167,13 +178,14 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
         fragment = fragment,
         remoteDns = remoteDns.trim(),
         mux = mux,
+        geositeRefs = geositeRefs,
     )
 
     fun snapshotForPreview(): DirectCoreRuleSnapshot = DirectCoreRuleSnapshot(
         version = 0L,
         ruleText = ruleText,
         ruleSets = ruleSets,
-        bindings = bindings,
+        bindings = usedBindings(),
         dnsUpstream = dnsUpstream.trim(),
         mtu = mtuText.trim().toIntOrNull() ?: -1,
         fakeIP = fakeIP,
@@ -187,7 +199,17 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
     suspend fun queueCurrentContent() {
         busy = true
         statusMessage = ""
+        val started = System.nanoTime()
         val content = currentContent()
+        val unchanged = withContext(Dispatchers.IO) { repository.unchangedCandidate(content) }
+        if (unchanged != null) {
+            state = unchanged
+            busy = false
+            statusMessage = if (unchanged.pending != null) "没有修改，规则已保存 v${unchanged.pending.version}，下次连接生效。"
+                else "没有修改，无需重复保存。"
+            android.util.Log.i("DirectCorePerf", "save unchanged total_ms=${(System.nanoTime() - started) / 1_000_000}")
+            return
+        }
         val (result, validationReport) = withContext(Dispatchers.IO) {
             var capturedReport: DirectCorePreflightReport? = null
             val queued = repository.queuePending(content) { candidate ->
@@ -195,6 +217,7 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
                     candidate,
                     AndroidDirectCoreNodeRepository,
                     AndroidDirectCoreInspector,
+                    onTiming = { stage, ms -> android.util.Log.i("DirectCorePerf", "save stage=$stage ms=$ms") },
                 )
                 capturedReport = when (validation) {
                     is DirectCoreValidationResult.Valid -> validation.report
@@ -205,10 +228,12 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
             queued to capturedReport
         }
         busy = false
+        android.util.Log.i("DirectCorePerf", "save changed total_ms=${(System.nanoTime() - started) / 1_000_000}")
         when (result) {
             is DirectCoreRuleQueueResult.Accepted -> {
                 state = result.state
                 geositeRefs = result.snapshot.geositeRefs
+                bindings = result.snapshot.bindings
                 preflightReport = validationReport
                 statusMessage = if (state.activeVersion != null) {
                     "预检通过，待启用 v${result.snapshot.version}；仅下次启动生效，不会停止当前 VPN。"
@@ -228,68 +253,52 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
         }
     }
 
-    suspend fun applyPreset(name: String, queue: Boolean) {
+    suspend fun importLegacyRules() {
         busy = true
         try {
-            val preset = withContext(Dispatchers.IO) { DirectCorePresetRules.load(context, name) }
-            val selectedGuid = bindings.firstOrNull { it.alias == "TEST_PROXY" }?.guid
-                ?: bindings.firstOrNull { it.alias == DirectCorePresetRules.DEFAULT_ALIAS }?.guid
-                ?: withContext(Dispatchers.IO) { MmkvManager.getSelectServer() }
-            ruleText = preset.text
-            ruleSets = preset.ruleSets
-            bindings = if (selectedGuid.isNullOrBlank()) emptyList() else
-                listOf(DirectCorePolicyBinding(DirectCorePresetRules.DEFAULT_ALIAS, selectedGuid))
-            geositeRefs = emptyList()
-            statusMessage = "已预置原 v2rayNG 规则"
-            if (queue && bindings.isNotEmpty()) {
-                val content = currentContent()
-                val result = withContext(Dispatchers.IO) {
-                    repository.queuePending(content) { candidate ->
-                        DirectCoreRuleEngine.validateCandidate(
-                            candidate, AndroidDirectCoreNodeRepository, AndroidDirectCoreInspector
-                        )
-                    }
-                }
-                state = when (result) {
-                    is DirectCoreRuleQueueResult.Accepted -> {
-                        geositeRefs = result.snapshot.geositeRefs
-                        statusMessage = "预置规则已通过预检，待启动 v${result.snapshot.version}"
-                        result.state
-                    }
-                    is DirectCoreRuleQueueResult.Rejected -> {
-                        statusMessage = "预置规则已加载；预检失败：${result.validation.message}"
-                        result.state
-                    }
-                    is DirectCoreRuleQueueResult.Failure -> {
-                        statusMessage = result.message
-                        result.state
-                    }
-                }
+            val content = currentContent()
+            val result = withContext(Dispatchers.IO) {
+                DirectCoreLegacyRuleImport.merge(
+                    content,
+                    MmkvManager.decodeRoutingRulesets().orEmpty(),
+                    AndroidDirectCoreNodeRepository,
+                )
             }
+            ruleText = result.content.ruleText
+            ruleSets = result.content.ruleSets
+            bindings = result.content.bindings
+            statusMessage = context.getString(R.string.direct_core_import_legacy_result, result.imported, result.skipped)
         } catch (e: Exception) {
-            statusMessage = "预置规则加载失败：${e.message ?: "数据无效"}"
+            LogUtil.e(AppConfig.TAG, "direct-core: explicit legacy routing import failed", e)
+            statusMessage = context.getString(R.string.direct_core_import_legacy_error)
         } finally {
             busy = false
         }
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            runCatching { DirectCorePresetRules.load(context, DirectCorePresetRules.WHITE).text }.getOrNull() to
-                runCatching { DirectCorePresetRules.load(context, DirectCorePresetRules.GLOBAL).text }.getOrNull()
-        }.let { (white, global) ->
-            whitePresetText = white
-            globalPresetText = global
+        // MainActivity seeds first, but this also covers deep links and startup races.
+        // Never replace an existing draft, pending or successful configuration.
+        if (initialSnapshot == null) {
+            busy = true
+            val seeded = withContext(Dispatchers.IO) { DirectCorePresetRules.ensureInitialized(context) }
+            val snapshot = seeded.draft ?: seeded.pending ?: seeded.lastSuccessful
+            if (snapshot != null) {
+                state = seeded
+                ruleText = snapshot.ruleText
+                ruleSets = snapshot.ruleSets
+                bindings = snapshot.bindings
+                geositeRefs = snapshot.geositeRefs
+                dnsUpstream = snapshot.dnsUpstream
+                mtuText = snapshot.mtu.toString()
+                fakeIP = snapshot.fakeIP
+                sniffing = snapshot.sniffing
+                fragment = snapshot.fragment
+                remoteDns = snapshot.remoteDns
+                mux = snapshot.mux
+            }
+            busy = false
         }
-        if (DirectCorePresetRules.isOldTestDraft(initialSnapshot)) {
-            applyPreset(DirectCorePresetRules.WHITE, queue = true)
-        }
-    }
-
-    fun describeNode(guid: String): String {
-        val clean = guid.trim()
-        if (clean.isEmpty()) return "未选择节点"
-        return nodeChoices.firstOrNull { it.guid == clean }?.label ?: "节点缺失/已替换：$clean"
     }
 
     fun navigateBack() {
@@ -304,12 +313,50 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
-                title = panel.title,
+                title = if (panel == DirectCoreRulePage.ORDER) stringResource(R.string.routing_settings_rule_title) else panel.title,
                 onBackClick = ::navigateBack,
+                isLoading = busy,
+                actions = {
+                    if (panel == DirectCoreRulePage.ORDER) {
+                        IconButton(onClick = { addRuleRequest++ }, enabled = !busy) {
+                            Icon(painterResource(R.drawable.ic_add_24dp), stringResource(R.string.acc_add_rule))
+                        }
+                        IconButton(onClick = { scope.launch { queueCurrentContent() } }, enabled = !busy) {
+                            Icon(painterResource(R.drawable.ic_fab_check), stringResource(R.string.routing_settings_save))
+                        }
+                        Box {
+                            IconButton(onClick = { showRuleMenu = true }, enabled = !busy) {
+                                Icon(painterResource(R.drawable.ic_more_vert_24dp), stringResource(R.string.acc_more))
+                            }
+                            DropdownMenu(expanded = showRuleMenu, onDismissRequest = { showRuleMenu = false },
+                                containerColor = MaterialTheme.colorScheme.surface) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.direct_core_import_legacy_rules)) },
+                                    onClick = { showRuleMenu = false; scope.launch { importLegacyRules() } })
+                            }
+                        }
+                    } else if (panel == DirectCoreRulePage.CORE) {
+                        IconButton(onClick = { scope.launch { queueCurrentContent() } }, enabled = !busy) {
+                            Icon(painterResource(R.drawable.ic_fab_check), stringResource(R.string.routing_settings_save))
+                        }
+                    }
+                },
             )
         },
     ) { innerPadding ->
-        Column(
+        if (panel == DirectCoreRulePage.ORDER) {
+            DirectCoreOrderedRuleList(
+                initialText = ruleText,
+                ruleSets = ruleSets,
+                bindings = bindings,
+                nodes = nodeChoices,
+                onBindingsChange = { bindings = it },
+                onTextChange = { ruleText = it },
+                busy = busy,
+                addRequest = addRuleRequest,
+                statusMessage = statusMessage,
+                modifier = Modifier.padding(innerPadding),
+            )
+        } else Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -318,12 +365,8 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (panel.showsOverview) {
-            val modeLabel = when {
-                whitePresetText?.trim() == ruleText.trim() -> "中国白名单"
-                globalPresetText?.trim() == ruleText.trim() -> "全局代理"
-                else -> "自定义分流"
-            }
-            val defaultLabel = bindings.firstOrNull { it.alias == DirectCorePresetRules.DEFAULT_ALIAS }
+            val defaultPolicy = DirectCoreOrderedRules.parse(ruleText).rows.lastOrNull { it.isFinal }?.policy
+            val defaultLabel = bindings.firstOrNull { it.alias == defaultPolicy }
                 ?.let { binding -> nodeChoices.firstOrNull { it.guid == binding.guid }?.label?.substringBefore(" · ") }
                 ?: "未绑定节点"
             Surface(
@@ -334,7 +377,7 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
             ) {
                 Column(modifier = Modifier.padding(EmeraldSpacing.lg), verticalArrangement = Arrangement.spacedBy(EmeraldSpacing.sm)) {
                     Text("当前策略", style = MaterialTheme.typography.titleSmall, color = em.textSecondary)
-                    Text(modeLabel, style = MaterialTheme.typography.titleLarge, color = em.textPrimary)
+                    Text(stringResource(R.string.routing_settings_rule_title), style = MaterialTheme.typography.titleLarge, color = em.textPrimary)
                     Text("默认出口 · $defaultLabel", style = MaterialTheme.typography.bodyMedium, color = em.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         if (state.pending != null) "规则已保存 · 下次连接生效"
@@ -357,51 +400,30 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
             EmeraldSettingsCard {
                 SettingsMenuItem(
                     icon = painterResource(R.drawable.ic_routing_24dp),
-                    title = "预置策略",
-                    subtitle = modeLabel,
-                    onClick = { if (!busy) showPresetPicker = true },
+                    title = stringResource(R.string.routing_settings_rule_title),
+                    subtitle = stringResource(R.string.routing_settings_rule_section_hint),
+                    onClick = { if (!busy) panel = DirectCoreRulePage.ORDER },
                 )
                 EmeraldCardDivider()
                 SettingsMenuItem(
                     icon = painterResource(R.drawable.ic_source_code_24dp),
                     title = "核心选项",
                     subtitle = "Fake IP、嗅探、分片、多路复用",
-                    onClick = { panel = DirectCoreRulePage.CORE },
-                )
-                EmeraldCardDivider()
-                SettingsMenuItem(
-                    icon = painterResource(R.drawable.ic_source_code_24dp),
-                    title = "自定义规则与出口",
-                    subtitle = "文本规则、出口、DNS 与 MTU",
-                    onClick = { panel = DirectCoreRulePage.RULES },
+                    onClick = { if (!busy) panel = DirectCoreRulePage.CORE },
                 )
                 EmeraldCardDivider()
                 SettingsMenuItem(
                     icon = painterResource(R.drawable.ic_file_24dp),
                     title = "Geo 资源",
                     subtitle = geoSiteStatus.currentVersion ?: "内置数据可用",
-                    onClick = { panel = DirectCoreRulePage.GEO },
+                    onClick = { if (!busy) panel = DirectCoreRulePage.GEO },
                 )
                 EmeraldCardDivider()
                 SettingsMenuItem(
                     icon = painterResource(R.drawable.ic_search_24dp),
                     title = "分流预览",
                     subtitle = "验证域名或 IP 的实际规则命中",
-                    onClick = { panel = DirectCoreRulePage.PREVIEW },
-                )
-            }
-            if (showPresetPicker) {
-                SelectListDialog(
-                    title = "选择预置策略",
-                    options = listOf(DirectCorePresetRules.WHITE, DirectCorePresetRules.GLOBAL),
-                    selectedOption = if (modeLabel == "中国白名单") DirectCorePresetRules.WHITE else if (modeLabel == "全局代理") DirectCorePresetRules.GLOBAL else null,
-                    optionText = { if (it == DirectCorePresetRules.WHITE) "中国白名单" else "全局代理" },
-                    onSelected = { name ->
-                        showPresetPicker = false
-                        scope.launch { applyPreset(name, queue = true) }
-                    },
-                    onDismiss = { showPresetPicker = false },
-                    showRadio = true,
+                    onClick = { if (!busy) panel = DirectCoreRulePage.PREVIEW },
                 )
             }
             }
@@ -469,6 +491,7 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
                                     when (result) {
                                         is DirectCoreGeoSiteUpdateResult.Success -> {
                                             geoSiteStatus = result.status
+                                            geositeRefs = emptyList()
                                             statusMessage = "GeoSite 数据已更新：${result.status.currentVersion ?: ""}；已有快照仍固定旧版本，重新预检后生成新快照。"
                                         }
                                         is DirectCoreGeoSiteUpdateResult.Failure -> {
@@ -492,6 +515,7 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
                                     when (result) {
                                         is DirectCoreGeoSiteUpdateResult.Success -> {
                                             geoSiteStatus = result.status
+                                            geositeRefs = emptyList()
                                             statusMessage = "GeoSite 已回滚：当前 ${result.status.currentVersion ?: ""}。"
                                         }
                                         is DirectCoreGeoSiteUpdateResult.Failure -> {
@@ -508,285 +532,54 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
 
             }
             if (panel == DirectCoreRulePage.CORE) {
-            PreferenceGroupHeader("核心选项")
-            EmeraldSettingsCard {
-                SettingsSwitchItem(
-                    title = "Fake IP", summary = "代理域名开启时返回合成 IP，明确直连始终返回真实 IP",
-                    checked = fakeIP, onCheckedChange = { fakeIP = it }, enabled = !busy,
-                )
-                EmeraldCardDivider()
-                SettingsSwitchItem(
-                    title = "域名嗅探", summary = "识别 TCP HTTP Host / TLS SNI，仅用于分流",
-                    checked = sniffing, onCheckedChange = { sniffing = it }, enabled = !busy,
-                )
-                EmeraldCardDivider()
-                SettingsSwitchItem(
-                    title = "TLS 握手分片", summary = "首次 ClientHello 分段写入，不改变协议",
-                    checked = fragment, onCheckedChange = { fragment = it }, enabled = !busy,
-                )
-                EmeraldCardDivider()
-                SettingsSwitchItem(
-                    title = "TCP 多路复用（MUX）", summary = "仅普通 VLESS 节点；Vision 不支持，不会改变其协议",
-                    checked = mux, onCheckedChange = { mux = it }, enabled = !busy,
-                )
-            }
-            if (!fakeIP) {
-                OutlinedTextField(
-                    value = remoteDns, onValueChange = { remoteDns = it },
-                    label = { Text("代理 DNS（IP:端口）") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
-                )
-            }
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !busy,
-                onClick = { scope.launch { queueCurrentContent() } },
-            ) { Text(if (busy) "正在验证…" else "保存并应用（下次连接）") }
-            }
-            if (panel == DirectCoreRulePage.RULES) {
-            Text("规则文本（可直接粘贴 [Rule] / [filter_local] 或纯规则正文）", style = MaterialTheme.typography.titleSmall, color = em.textSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = {
-                        val pasted = try {
-                            Utils.getClipboard(context)
-                        } catch (_: RuntimeException) {
-                            ""
-                        }
-                        if (pasted.isNotBlank()) ruleText = pasted
-                    },
-                ) { Text("粘贴剪贴板") }
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = { ruleText = "" },
-                ) { Text("清空") }
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = { ruleText = DirectCoreLanRules.insert(ruleText) },
-                ) { Text("插入局域网直连") }
-            }
-            Text(
-                "局域网直连块包含 10/8、172.16/12、192.168/16、169.254/16、fc00::/7、fe80::/10（不含 CGNAT、广播、组播、公网）；仅匹配字面 IP/CIDR（no-resolve），不会解析或直连 .lan/.local/mDNS 域名，也不改变系统 DNS。精确 IP / REJECT 例外请放在该块之前（首条命中优先）。",
-                style = MaterialTheme.typography.bodySmall,
-                color = em.textSecondary,
-            )
-            Text(
-                "GeoSite 写法：GEOSITE,google,DIRECT；属性选择保留 @，如 GEOSITE,google@cn,DIRECT 或 GEOSITE,google@!cn,DIRECT。未命中分类或未知属性会在预检/更新时明确拒绝。",
-                style = MaterialTheme.typography.bodySmall,
-                color = em.textSecondary,
-            )
-            DirectRuleField(
-                value = ruleText,
-                onValueChange = { ruleText = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp),
-                label = { Text("ruleText") },
-                singleLine = false,
-            )
-
-            Text("DNS 上游（字面 IP[:端口]）与 MTU", style = MaterialTheme.typography.titleSmall, color = em.textSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DirectRuleField(
-                    value = dnsUpstream,
-                    onValueChange = { dnsUpstream = it },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("DNS 上游") },
-                    singleLine = true,
-                )
-                DirectRuleField(
-                    value = mtuText,
-                    onValueChange = { mtuText = it },
-                    modifier = Modifier.weight(0.5f),
-                    label = { Text("MTU") },
-                    singleLine = true,
-                )
-            }
-
-            Text("本地集合（ID → 正文；不引用旧 Xray dat / RulesetItem）", style = MaterialTheme.typography.titleSmall, color = em.textSecondary)
-            ruleSets.forEachIndexed { index, set ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(EmeraldRadii.card),
-                    color = em.surface,
-                    border = BorderStroke(1.dp, em.border),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            DirectRuleField(
-                                value = set.id,
-                                onValueChange = { newId ->
-                                    ruleSets = ruleSets.toMutableList().also { it[index] = set.copy(id = newId) }
-                                },
-                                modifier = Modifier.weight(1f),
-                                label = { Text("集合 ID（RULE-SET 引用名，如 geosite:google）") },
-                                singleLine = true,
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    ruleSets = ruleSets.toMutableList().also {
-                                        it[index] = set.copy(enabled = !set.enabled)
-                                    }
-                                },
-                            ) { Text(if (set.enabled) "启用中" else "已停用") }
-                            TextButton(onClick = {
-                                ruleSets = ruleSets.toMutableList().also { it.removeAt(index) }
-                            }) { Text("删除") }
-                        }
-                        if (set.id.startsWith("geoip:") && set.body.length > 4096) {
-                            Text("预置 IP 分类数据：${set.body.lineSequence().count { it.isNotBlank() }} 条",
-                                style = MaterialTheme.typography.bodySmall, color = em.textSecondary)
-                        } else {
-                        DirectRuleField(
-                            value = set.body,
-                            onValueChange = { newBody ->
-                                ruleSets = ruleSets.toMutableList().also { it[index] = set.copy(body = newBody) }
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
-                            label = { Text("集合正文（本地文本快照）") },
-                            singleLine = false,
-                        )
-                        }
-                    }
-                }
-            }
-            OutlinedButton(
-                enabled = !busy,
-                onClick = {
-                    ruleSets = ruleSets + DirectCoreRuleSet(
-                        id = "set-${ruleSets.size + 1}",
-                        body = "",
-                        enabled = true,
+                PreferenceGroupHeader("核心选项")
+                EmeraldSettingsCard {
+                    SettingsSwitchItem(
+                        icon = painterResource(R.drawable.ic_shield_24dp),
+                        title = "Fake IP", summary = "代理返回合成 IP，直连返回真实 IP",
+                        checked = fakeIP, onCheckedChange = { fakeIP = it }, enabled = !busy,
                     )
-                },
-            ) { Text("添加本地集合") }
-
-            Text("手动策略别名 → 节点稳定 GUID", style = MaterialTheme.typography.titleSmall, color = em.textSecondary)
-            bindings.forEachIndexed { index, binding ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(EmeraldRadii.card),
-                    color = em.surface,
-                    border = BorderStroke(1.dp, em.border),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            DirectRuleField(
-                                value = binding.alias,
-                                onValueChange = { newAlias ->
-                                    bindings = bindings.toMutableList().also { it[index] = binding.copy(alias = newAlias) }
-                                },
-                                modifier = Modifier.weight(1f),
-                                label = { Text("策略别名（如 AI服务 / 流媒体 / 默认代理）") },
-                                singleLine = true,
-                            )
-                            TextButton(onClick = {
-                                bindings = bindings.toMutableList().also { it.removeAt(index) }
-                            }) { Text("删除") }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("节点：${describeNode(binding.guid)}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = em.textPrimary)
-                            OutlinedButton(
-                                enabled = !busy,
-                                onClick = {
-                                    nodeChoices = loadNodeChoices()
-                                    pickerBindingIndex = index
-                                },
-                            ) { Text("选择节点") }
-                        }
-                    }
+                    EmeraldCardDivider()
+                    SettingsSwitchItem(
+                        icon = painterResource(R.drawable.ic_search_24dp),
+                        title = stringResource(R.string.title_pref_sniffing_enabled), summary = "识别域名，仅用于分流",
+                        checked = sniffing, onCheckedChange = { sniffing = it }, enabled = !busy,
+                    )
+                    EmeraldCardDivider()
+                    SettingsSwitchItem(
+                        icon = painterResource(R.drawable.ic_outline_filter_alt_24),
+                        title = stringResource(R.string.title_pref_fragment_enabled), summary = "TLS ClientHello 分段发送",
+                        checked = fragment, onCheckedChange = { fragment = it }, enabled = !busy,
+                    )
+                    EmeraldCardDivider()
+                    SettingsSwitchItem(
+                        icon = painterResource(R.drawable.ic_nodes_24dp),
+                        title = stringResource(R.string.title_pref_mux_enabled), summary = "仅普通 VLESS，Vision 不支持",
+                        checked = mux, onCheckedChange = { mux = it }, enabled = !busy,
+                    )
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = {
-                        bindings = bindings + DirectCorePolicyBinding(alias = "", guid = "")
-                    },
-                ) { Text("添加策略绑定") }
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = {
-                        nodeChoices = loadNodeChoices()
-                    },
-                ) { Text("刷新节点列表") }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            statusMessage = ""
-                            val result = withContext(Dispatchers.IO) {
-                                repository.saveDraft(currentContent())
-                            }
-                            busy = false
-                            when (result) {
-                                is DirectCoreRuleDraftResult.Success -> {
-                                    state = result.state
-                                    statusMessage = "草稿 v${result.snapshot.version} 已保存（不影响当前 VPN）。"
-                                }
-                                is DirectCoreRuleDraftResult.Failure -> {
-                                    state = result.state
-                                    statusMessage = result.message
-                                }
-                            }
-                        }
-                    },
-                ) { Text("保存草稿") }
-                Button(
-                    enabled = !busy,
-                    onClick = { scope.launch { queueCurrentContent() } },
-                ) { Text("预检并设为待启用") }
-            }
-
-            preflightReport?.let { report ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(EmeraldRadii.card),
-                    color = if (report.valid) em.primarySoft else em.dangerSoft,
-                    border = BorderStroke(1.dp, em.border),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("预检状态：${report.status}", style = MaterialTheme.typography.bodyMedium, color = em.textPrimary)
-                        if (report.error.isNotBlank()) {
-                            Text("错误：${report.error}", style = MaterialTheme.typography.bodySmall, color = em.dangerText)
-                        }
-                        if (report.sourceId.isNotBlank() || report.topLine > 0 || report.setLine > 0) {
-                            Text(
-                                "位置：来源=${report.sourceId.ifBlank { "-" }} 顶行=${report.topLine} 集合行=${report.setLine}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = em.textPrimary,
-                            )
-                        }
-                        if (report.pending) {
-                            Text(
-                                "节点域名待解析：预检未拨号/未解析；真实启动时将通过当前网络的 endpoint resolver 解析并做最终校验。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = em.warnText,
-                            )
-                        } else if (report.ready) {
-                            Text("配置就绪（无待解析节点）。", style = MaterialTheme.typography.bodySmall, color = em.primaryText)
-                        }
-                        report.ruleText?.let { st ->
-                            Text(
-                                "顶层规则：有效 ${st.valid} 重复 ${st.duplicate} 忽略 ${st.ignored} 错误 ${st.errors}；FINAL 行=${report.finalLine}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = em.textSecondary,
-                            )
-                        }
-                        report.ruleSets.forEach { (id, st) ->
-                            Text(
-                                "集合 $id：有效 ${st.valid} 重复 ${st.duplicate} 忽略 ${st.ignored} 错误 ${st.errors}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = em.textSecondary,
-                            )
-                        }
+                PreferenceGroupHeader("DNS / MTU")
+                EmeraldSettingsCard {
+                    SettingsEditItem(
+                        icon = painterResource(R.drawable.ic_routing_24dp),
+                        title = "直连 DNS", value = dnsUpstream,
+                        onValueChanged = { dnsUpstream = it }, enabled = !busy,
+                    )
+                    if (!fakeIP) {
+                        EmeraldCardDivider()
+                        SettingsEditItem(
+                            icon = painterResource(R.drawable.ic_routing_24dp),
+                            title = "代理 DNS", value = remoteDns,
+                            onValueChanged = { remoteDns = it }, enabled = !busy,
+                        )
                     }
+                    EmeraldCardDivider()
+                    SettingsEditItem(
+                        icon = painterResource(R.drawable.ic_settings_24dp),
+                        title = "MTU", value = mtuText,
+                        onValueChanged = { mtuText = it }, enabled = !busy, keyboardNumber = true,
+                    )
                 }
-            }
-
             }
             if (panel == DirectCoreRulePage.PREVIEW) {
             Text("域名/IP + 端口 + 网络预览（与 Go 真实选路同一语义）", style = MaterialTheme.typography.titleSmall, color = em.textSecondary)
@@ -881,27 +674,6 @@ fun DirectCoreRuleEditorScreen(onBackClick: () -> Unit) {
 
             }
 
-            if (pickerBindingIndex >= 0) {
-                SelectListDialog(
-                    title = "选择节点（按稳定 GUID 绑定）",
-                    options = nodeChoices,
-                    selectedOption = bindings.getOrNull(pickerBindingIndex)?.let { binding ->
-                        nodeChoices.firstOrNull { it.guid == binding.guid.trim() }
-                    },
-                    optionText = { it.label },
-                    onSelected = { choice ->
-                        val index = pickerBindingIndex
-                        if (index in bindings.indices) {
-                            bindings = bindings.toMutableList().also {
-                                it[index] = it[index].copy(guid = choice.guid)
-                            }
-                        }
-                        pickerBindingIndex = -1
-                    },
-                    onDismiss = { pickerBindingIndex = -1 },
-                    showRadio = true,
-                )
-            }
             Spacer(Modifier.height(24.dp))
         }
     }

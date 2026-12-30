@@ -105,8 +105,8 @@ func TestConfigRuleCountsAndLimits(t *testing.T) {
 	if len(lines) != MaxNativePlanLines {
 		t.Fatalf("got %d plan lines, want %d", len(lines), MaxNativePlanLines)
 	}
-	if len(e.ipRules) != 253 {
-		t.Fatalf("got %d ip rules, want 253", len(e.ipRules))
+	if len(e.ipV4) != 253 {
+		t.Fatalf("got %d ip rules, want 253", len(e.ipV4))
 	}
 
 	// Domain rules do not consume native-plan lines; 257 of them are accepted

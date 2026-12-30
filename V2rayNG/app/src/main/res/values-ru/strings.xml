@@ -685,4 +685,11 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">Импорт старых пользовательских правил</string>
+    <string name="direct_core_import_legacy_result">Импортировано: %1$d; пропущено: %2$d. Сохраните для следующего подключения.</string>
+    <string name="direct_core_import_legacy_error">Не удалось импортировать старые правила. Существующие правила сохранены.</string>
+    <string name="direct_core_rule_conditions">Условия совпадения</string>
+    <string name="direct_core_rule_condition_help">Одно условие на строку, например DOMAIN-SUFFIX,example.com. Все условия используют выход этой карточки.</string>
+    <string name="direct_core_rule_source_locked">Условия источника доступны только для чтения. Измените выход или порядок либо добавьте ручное правило перед карточкой.</string>
+    <string name="direct_core_add_override_before">Добавить исключение перед правилом</string>
 </resources>

@@ -61,7 +61,6 @@ internal object DirectCoreConfigPlanner {
     fun prepareRuleSession(
         ruleSnapshot: DirectCoreRuleSnapshot,
         repository: DirectCoreNodeRepository,
-        inspector: DirectCoreInspector,
         geositeProvider: DirectCoreGeoSiteProvider = AndroidDirectCoreGeoSiteProvider,
     ): DirectCoreSnapshotResult {
         if (ruleSnapshot.mtu !in DirectCoreProfileMapper.MIN_MTU..DirectCoreProfileMapper.MAX_MTU) {
@@ -69,51 +68,33 @@ internal object DirectCoreConfigPlanner {
         }
         val upstream = DirectCoreProfileMapper.normalizeUpstreamOrNull(ruleSnapshot.dnsUpstream)
             ?: return DirectCoreSnapshotResult.Failure("direct-core: literal DNS upstream is required")
-        return when (val validation = DirectCoreRuleEngine.validateCandidate(
-            ruleSnapshot, repository, inspector, geositeProvider
-        )) {
-            is DirectCoreValidationResult.Invalid -> DirectCoreSnapshotResult.Failure(
-                formatRuleValidationError(validation)
+        // activationCandidate() supplies an already preflighted persisted snapshot.
+        // Recheck current bindings and pinned source files; the actual native start
+        // validates/compiles the fully resolved configuration exactly once. A failed
+        // start tears down the TUN and cannot mark the snapshot successful.
+        val (prepared, error) = DirectCoreRuleEngine.prepareCandidate(ruleSnapshot, repository, geositeProvider)
+        if (error != null || prepared == null) {
+            return DirectCoreSnapshotResult.Failure(error?.message ?: "direct-core: configuration failed")
+        }
+        val resolvedSnapshot = prepared.snapshot
+        val firstGuid = resolvedSnapshot.bindings.firstOrNull()?.guid?.trim().orEmpty()
+        val firstProfile = prepared.profilesByGuid[firstGuid]
+        if (firstGuid.isEmpty() || firstProfile == null) {
+            return DirectCoreSnapshotResult.Failure("direct-core: bound node is missing or was replaced")
+        }
+        return DirectCoreSnapshotResult.Success(
+            DirectCoreSessionSnapshot(
+                guid = firstGuid,
+                profile = firstProfile,
+                mode = DirectCoreGateMode.RULE_TEXT,
+                mtu = resolvedSnapshot.mtu,
+                dnsUpstream = upstream,
+                version = resolvedSnapshot.version,
+                ruleSnapshot = resolvedSnapshot,
+                boundProfiles = prepared.profilesByGuid,
+                preparedRuleSetFiles = prepared.ruleSetFiles,
             )
-
-            is DirectCoreValidationResult.Valid -> {
-                val resolvedSnapshot = validation.snapshot ?: ruleSnapshot
-                val firstGuid = resolvedSnapshot.bindings.firstOrNull()?.guid?.trim().orEmpty()
-                val firstProfile = validation.profilesByGuid[firstGuid]
-                if (firstGuid.isEmpty() || firstProfile == null) {
-                    DirectCoreSnapshotResult.Failure("direct-core: bound node is missing or was replaced")
-                } else {
-                    DirectCoreSnapshotResult.Success(
-                        DirectCoreSessionSnapshot(
-                            guid = firstGuid,
-                            profile = firstProfile,
-                            mode = DirectCoreGateMode.RULE_TEXT,
-                            mtu = resolvedSnapshot.mtu,
-                            dnsUpstream = upstream,
-                            version = resolvedSnapshot.version,
-                            ruleSnapshot = resolvedSnapshot,
-                            boundProfiles = validation.profilesByGuid,
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    private fun formatRuleValidationError(invalid: DirectCoreValidationResult.Invalid): String {
-        val report = invalid.report ?: return invalid.message
-        val location = buildString {
-            if (report.sourceId.isNotBlank()) append(report.sourceId)
-            if (report.topLine > 0) {
-                if (isNotEmpty()) append(' ')
-                append("line ").append(report.topLine)
-            }
-            if (report.setLine > 0) {
-                if (isNotEmpty()) append(' ')
-                append("set line ").append(report.setLine)
-            }
-        }
-        return if (location.isEmpty()) invalid.message else "${invalid.message} ($location)"
+        )
     }
 
     fun buildIndependent(
@@ -121,6 +102,7 @@ internal object DirectCoreConfigPlanner {
         endpointResolver: DirectCoreEndpointResolver? = null,
         isCancelled: () -> Boolean = { false },
         geositeProvider: DirectCoreGeoSiteProvider = AndroidDirectCoreGeoSiteProvider,
+        initialActivation: Boolean = false,
     ): DirectCoreProfileMapper.Result {
         return when (snapshot.mode) {
             DirectCoreGateMode.BLANK_RULES -> DirectCoreProfileMapper.buildBlankRulesConfig(
@@ -137,12 +119,17 @@ internal object DirectCoreConfigPlanner {
                 if (snapshot.boundProfiles.isEmpty()) {
                     return DirectCoreProfileMapper.failure("direct-core: bound node is missing or was replaced")
                 }
+                val preparedFiles = if (initialActivation) {
+                    snapshot.preparedRuleSetFiles
+                        ?: return DirectCoreProfileMapper.failure("direct-core: prepared rule file manifest missing")
+                } else null
                 DirectCoreRuleEngine.buildActivationConfig(
                     snapshot = rule,
                     profilesByGuid = snapshot.boundProfiles,
                     endpointResolver = endpointResolver,
                     isCancelled = isCancelled,
                     geositeProvider = geositeProvider,
+                    preparedFiles = preparedFiles,
                 )
             }
         }

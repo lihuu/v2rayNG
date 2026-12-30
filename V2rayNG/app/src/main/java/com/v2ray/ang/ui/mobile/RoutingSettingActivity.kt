@@ -541,89 +541,119 @@ private fun RoutingRulesetItem(
     } else {
         ruleset.outboundTag
     }
-    val (tagBg, tagFg) = when (ruleset.outboundTag.lowercase()) {
-        "block" -> em.dangerSoft to em.dangerText
+    RoutingRuleCardSurface(
+        title = ruleset.remarks.orEmpty(),
+        summary = (ruleset.domain ?: ruleset.ip ?: ruleset.process ?: ruleset.port)?.toString().orEmpty(),
+        outboundText = outboundText,
+        outboundKind = ruleset.outboundTag,
+        locked = ruleset.locked == true,
+        enabled = enabled,
+        onClick = onEdit,
+    ) {
+        IconButton(onClick = onEdit, enabled = enabled, modifier = Modifier.size(36.dp)) {
+            Icon(
+                painter = painterResource(R.drawable.ic_edit_24dp),
+                contentDescription = stringResource(R.string.acc_edit),
+                tint = em.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Switch(
+            checked = ruleset.enabled,
+            onCheckedChange = onEnabledChange,
+            enabled = enabled,
+            colors = emeraldSwitchColors(),
+        )
+    }
+}
+
+/** Shared Emerald routing card. Both routing editors use the same typography,
+ * padding, rounded surface, and semantic outbound pill. */
+@Composable
+internal fun RoutingRuleCardSurface(
+    title: String,
+    summary: String,
+    outboundText: String,
+    outboundKind: String,
+    locked: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onOutboundClick: (() -> Unit)? = null,
+    lockedDescription: String? = null,
+    modifier: Modifier = Modifier,
+    shadowElevation: androidx.compose.ui.unit.Dp = 0.dp,
+    compact: Boolean = false,
+    trailing: @Composable () -> Unit,
+) {
+    val em = LocalEmeraldPalette.current
+    val (tagBg, tagFg) = when (outboundKind.lowercase()) {
+        "block", "reject" -> em.dangerSoft to em.dangerText
         "direct" -> em.inset to em.textSecondary
         else -> em.primaryPill to em.primaryText
     }
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onEdit),
+        modifier = modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(EmeraldRadii.card),
         color = em.surface,
+        shadowElevation = shadowElevation,
         border = BorderStroke(1.dp, em.border),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = EmeraldSpacing.lg, end = EmeraldSpacing.sm, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth()
+                .padding(start = EmeraldSpacing.lg, end = EmeraldSpacing.sm, top = EmeraldSpacing.md, bottom = EmeraldSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = ruleset.remarks ?: "",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = em.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = title, style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium, color = em.textPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (ruleset.locked == true) {
-                        Spacer(modifier = Modifier.width(4.dp))
+                    if (locked) {
+                        Spacer(Modifier.width(EmeraldSpacing.xs))
                         Icon(
-                            painter = painterResource(R.drawable.ic_lock_24dp),
-                            contentDescription = stringResource(R.string.acc_locked),
-                            modifier = Modifier.size(15.dp),
-                            tint = em.textSecondary
+                            painterResource(R.drawable.ic_lock_24dp),
+                            contentDescription = lockedDescription ?: stringResource(R.string.acc_locked),
+                            modifier = Modifier.size(15.dp), tint = em.textSecondary,
                         )
                     }
                 }
-                val domainIpInfo = (ruleset.domain ?: ruleset.ip ?: ruleset.process ?: ruleset.port)?.toString() ?: ""
-                if (domainIpInfo.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(3.dp))
+                val outboundPill: @Composable (Modifier) -> Unit = { pillModifier ->
                     Text(
-                        text = domainIpInfo,
-                        fontSize = 12.sp,
-                        color = em.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        outboundText, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                        color = tagFg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = pillModifier.clip(RoundedCornerShape(EmeraldRadii.pill))
+                            .background(tagBg)
+                            .then(if (onOutboundClick != null) Modifier.clickable(enabled = enabled, onClick = onOutboundClick) else Modifier)
+                            .padding(horizontal = EmeraldSpacing.sm, vertical = 2.dp),
                     )
                 }
-                if (outboundText.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = outboundText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = tagFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(EmeraldRadii.pill))
-                            .background(tagBg)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
+                if (compact && (summary.isNotEmpty() || outboundText.isNotEmpty())) {
+                    Spacer(Modifier.height(EmeraldSpacing.xs))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (summary.isNotEmpty()) {
+                            Text(summary, fontSize = 12.sp, color = em.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (outboundText.isNotEmpty()) {
+                            if (summary.isNotEmpty()) Spacer(Modifier.width(EmeraldSpacing.sm))
+                            outboundPill(Modifier.weight(1f, fill = false))
+                        }
+                    }
+                } else {
+                    if (summary.isNotEmpty()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(summary, fontSize = 12.sp, color = em.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (outboundText.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        outboundPill(Modifier)
+                    }
                 }
             }
-
-            Column(
-                horizontalAlignment = Alignment.End,
-                modifier = Modifier.padding(start = EmeraldSpacing.sm)
-            ) {
-                IconButton(onClick = onEdit, enabled = enabled, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_edit_24dp),
-                        contentDescription = stringResource(R.string.acc_edit),
-                        tint = em.textSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Switch(
-                    checked = ruleset.enabled ?: false,
-                    onCheckedChange = onEnabledChange,
-                    enabled = enabled,
-                    colors = emeraldSwitchColors(),
-                )
+            Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = EmeraldSpacing.sm)) {
+                trailing()
             }
         }
     }

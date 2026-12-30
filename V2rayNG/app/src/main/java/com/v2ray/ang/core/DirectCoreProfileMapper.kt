@@ -120,16 +120,31 @@ internal object DirectCoreProfileMapper {
                 val target = profilesByGuid[guid]
                     ?: return failure("direct-core: bound node is missing or was replaced")
                 val name = "node-${guidToOutbound.size + 1}"
-                when (val mapped = mapOutbound(
-                    profile = target,
-                    name = name,
-                    endpointResolver = endpointResolver,
-                    resolvedHosts = resolvedHosts,
-                    isCancelled = isCancelled,
-                    allowUnresolvedServer = allowUnresolvedServer,
-                )) {
-                    is OutboundResult.Success -> outbounds.add(mapped.json)
-                    is OutboundResult.Failure -> return failure(mapped.message)
+                val hopGuids = if (target.configType == EConfigType.PROXYCHAIN) {
+                    target.proxyChainProfileList?.takeIf { it.size == 2 && it.distinct().size == it.size }
+                        ?: return failure("direct-core: invalid proxy chain members")
+                } else listOf(guid)
+                var previous: String? = null
+                for ((index, hopGuid) in hopGuids.withIndex()) {
+                    val hop = profilesByGuid[hopGuid] ?: return failure("direct-core: missing chain member")
+                    val hopName = if (index == hopGuids.lastIndex) name else "$name-hop-${index + 1}"
+                    when (val mapped = mapOutbound(
+                        profile = hop,
+                        name = hopName,
+                        endpointResolver = endpointResolver,
+                        resolvedHosts = resolvedHosts,
+                        isCancelled = isCancelled,
+                        // Inner endpoint names are resolved by the preceding proxy, never
+                        // by the phone's physical DNS (activation validates Via graph).
+                        allowUnresolvedServer = allowUnresolvedServer || previous != null,
+                    )) {
+                        is OutboundResult.Success -> {
+                            previous?.let { mapped.json.addProperty("via", it) }
+                            outbounds.add(mapped.json)
+                        }
+                        is OutboundResult.Failure -> return failure(mapped.message)
+                    }
+                    previous = hopName
                 }
                 name
             }
@@ -379,65 +394,82 @@ internal object DirectCoreProfileMapper {
         isCancelled: () -> Boolean,
         allowUnresolvedServer: Boolean = false,
     ): OutboundResult {
-        if (profile.configType != EConfigType.VLESS) {
+        if (profile.configType != EConfigType.VLESS && profile.configType != EConfigType.SHADOWSOCKS) {
             return OutboundResult.Failure("direct-core: unsupported profile type")
         }
-        val security = profile.security?.trim().orEmpty()
-        if (!security.equals(AppConfig.REALITY, ignoreCase = true)) {
-            return OutboundResult.Failure("direct-core: unsupported security")
-        }
-        val network = profile.network?.trim().orEmpty()
-        if (network.isNotEmpty() && !network.equals(NetworkType.TCP.type, ignoreCase = true)) {
-            return OutboundResult.Failure("direct-core: unsupported transport")
-        }
-        val header = profile.headerType?.trim().orEmpty()
-        if (header.isNotEmpty() && !header.equals("none", ignoreCase = true)) {
-            return OutboundResult.Failure("direct-core: unsupported tcp header")
-        }
-        val encryption = profile.method?.trim().orEmpty()
-        if (encryption.isNotEmpty() && !encryption.equals("none", ignoreCase = true)) {
-            return OutboundResult.Failure("direct-core: unsupported encryption")
+        val isSs = profile.configType == EConfigType.SHADOWSOCKS
+        if (isSs) {
+            val method = profile.method?.trim().orEmpty()
+            val supported = setOf("aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
+                "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305")
+            if (method !in supported || profile.password.isNullOrEmpty()) return OutboundResult.Failure("direct-core: unsupported Shadowsocks method or missing credential")
+            if (!profile.security.isNullOrBlank() && profile.security != "none" ||
+                !profile.network.isNullOrBlank() && profile.network != "tcp" ||
+                !profile.headerType.isNullOrBlank() && profile.headerType != "none" ||
+                !profile.host.isNullOrBlank() || !profile.path.isNullOrBlank() || !profile.flow.isNullOrBlank() ||
+                !profile.finalMask.isNullOrBlank() || !profile.sni.isNullOrBlank() || !profile.alpn.isNullOrBlank()) {
+                return OutboundResult.Failure("direct-core: unsupported Shadowsocks transport or plugin")
+            }
         }
         val flow = profile.flow?.trim().orEmpty()
-        if (flow.isNotEmpty() && flow != "xtls-rprx-vision") {
-            return OutboundResult.Failure("direct-core: unsupported flow")
+        val uuid = profile.password?.trim().orEmpty()
+        val serverName = profile.sni?.trim().orEmpty()
+        val publicKey = profile.publicKey?.trim().orEmpty()
+        val shortId = profile.shortId?.trim().orEmpty()
+        val fingerprint = profile.fingerPrint?.trim().orEmpty().ifEmpty { "chrome" }
+        if (!isSs) {
+            val security = profile.security?.trim().orEmpty()
+            if (!security.equals(AppConfig.REALITY, ignoreCase = true)) {
+                return OutboundResult.Failure("direct-core: unsupported security")
+            }
+            val network = profile.network?.trim().orEmpty()
+            if (network.isNotEmpty() && !network.equals(NetworkType.TCP.type, ignoreCase = true)) {
+                return OutboundResult.Failure("direct-core: unsupported transport")
+            }
+            val header = profile.headerType?.trim().orEmpty()
+            if (header.isNotEmpty() && !header.equals("none", ignoreCase = true)) {
+                return OutboundResult.Failure("direct-core: unsupported tcp header")
+            }
+            val encryption = profile.method?.trim().orEmpty()
+            if (encryption.isNotEmpty() && !encryption.equals("none", ignoreCase = true)) {
+                return OutboundResult.Failure("direct-core: unsupported encryption")
+            }
+            if (flow.isNotEmpty() && flow != "xtls-rprx-vision") {
+                return OutboundResult.Failure("direct-core: unsupported flow")
+            }
+            if (profile.insecure == true) {
+                return OutboundResult.Failure("direct-core: insecure verification is unsupported")
+            }
+            if (!profile.echConfigList.isNullOrBlank()
+                || !profile.verifyPeerCertByName.isNullOrBlank()
+                || !profile.pinnedCA256.isNullOrBlank()
+                || !profile.spiderX.isNullOrBlank()
+                || !profile.mldsa65Verify.isNullOrBlank()
+                || !profile.alpn.isNullOrBlank()
+                || !profile.finalMask.isNullOrBlank()
+                || !profile.host.isNullOrBlank()
+                || !profile.path.isNullOrBlank()
+            ) {
+                return OutboundResult.Failure("direct-core: unsupported node option")
+            }
+            if (!isCanonicalUuid(uuid)) return OutboundResult.Failure("direct-core: invalid uuid")
+            if (serverName.isEmpty()) return OutboundResult.Failure("direct-core: serverName is required")
+            if (!isValidServerName(serverName)) {
+                return OutboundResult.Failure("direct-core: invalid serverName")
+            }
+            if (!isValidPublicKey(publicKey)) {
+                return OutboundResult.Failure("direct-core: invalid publicKey")
+            }
+            if (!isValidShortId(shortId)) return OutboundResult.Failure("direct-core: invalid shortId")
+            if (fingerprint !in allowedFingerprints) {
+                return OutboundResult.Failure("direct-core: unsupported fingerprint")
+            }
         }
-        if (profile.insecure == true) {
-            return OutboundResult.Failure("direct-core: insecure verification is unsupported")
-        }
-        if (!profile.echConfigList.isNullOrBlank()
-            || !profile.verifyPeerCertByName.isNullOrBlank()
-            || !profile.pinnedCA256.isNullOrBlank()
-            || !profile.spiderX.isNullOrBlank()
-            || !profile.mldsa65Verify.isNullOrBlank()
-            || !profile.alpn.isNullOrBlank()
-            || !profile.finalMask.isNullOrBlank()
-            || !profile.host.isNullOrBlank()
-            || !profile.path.isNullOrBlank()
-        ) {
-            return OutboundResult.Failure("direct-core: unsupported node option")
-        }
+
         val rawServer = profile.server?.trim().orEmpty()
         val port = profile.serverPort?.trim()?.toIntOrNull()
             ?.takeIf { it in 1..65535 }
             ?: return OutboundResult.Failure("direct-core: invalid node port")
-        val uuid = profile.password?.trim().orEmpty()
-        if (!isCanonicalUuid(uuid)) return OutboundResult.Failure("direct-core: invalid uuid")
-        val serverName = profile.sni?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return OutboundResult.Failure("direct-core: serverName is required")
-        if (!isValidServerName(serverName)) {
-            return OutboundResult.Failure("direct-core: invalid serverName")
-        }
-        val publicKey = profile.publicKey?.trim().orEmpty()
-        if (!isValidPublicKey(publicKey)) {
-            return OutboundResult.Failure("direct-core: invalid publicKey")
-        }
-        val shortId = profile.shortId?.trim().orEmpty()
-        if (!isValidShortId(shortId)) return OutboundResult.Failure("direct-core: invalid shortId")
-        val fingerprint = profile.fingerPrint?.trim().orEmpty().ifEmpty { "chrome" }
-        if (fingerprint !in allowedFingerprints) {
-            return OutboundResult.Failure("direct-core: unsupported fingerprint")
-        }
         val server = if (isLiteralIp(rawServer)) {
             rawServer
         } else {
@@ -448,9 +480,9 @@ internal object DirectCoreProfileMapper {
             } else if (endpointResolver == null) {
                 return OutboundResult.Failure("direct-core: node server must be a literal IP or resolvable domain")
             } else {
-            if (isCancelled()) {
-                return OutboundResult.Failure("direct-core: node server DNS resolution cancelled")
-            }
+                if (isCancelled()) {
+                    return OutboundResult.Failure("direct-core: node server DNS resolution cancelled")
+                }
                 resolvedHosts[host] ?: run {
                     val resolved = try {
                         endpointResolver.resolve(host, DNS_RESOLUTION_TIMEOUT_MS, isCancelled)
@@ -479,6 +511,17 @@ internal object DirectCoreProfileMapper {
                     }
                 }
             }
+        }
+
+        if (isSs) {
+            return OutboundResult.Success(JsonObject().apply {
+                addProperty("name", name)
+                addProperty("protocol", "shadowsocks")
+                addProperty("server", server)
+                addProperty("port", port)
+                addProperty("method", profile.method!!.trim())
+                addProperty("password", profile.password!!)
+            })
         }
 
         return OutboundResult.Success(

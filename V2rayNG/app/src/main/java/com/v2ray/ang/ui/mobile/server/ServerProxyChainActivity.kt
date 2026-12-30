@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.DirectCoreTestSelection
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.isComplexType
@@ -97,6 +98,7 @@ class ServerProxyChainActivity : BaseComponentActivity() {
             initialRemarks = initialRemarks,
             initialMembers = initialMembers,
             allRemarks = allRemarks,
+            twoHopOnly = DirectCoreTestSelection.isAvailable(),
             onBackClick = { finish() },
             onSave = { remarks, members -> saveServer(remarks, members) },
             onDelete = { deleteServer() }
@@ -131,6 +133,11 @@ class ServerProxyChainActivity : BaseComponentActivity() {
 
         if (chainMembers.size < 2) {
             toast(R.string.server_proxy_chain_members_insufficient)
+            return false
+        }
+
+        if (DirectCoreTestSelection.isAvailable() && chainMembers.size != 2) {
+            toast(R.string.toast_action_not_allowed)
             return false
         }
 
@@ -211,6 +218,7 @@ fun ProxyChainScreen(
     initialRemarks: String,
     initialMembers: List<String>,
     allRemarks: List<String>,
+    twoHopOnly: Boolean = false,
     onBackClick: () -> Unit,
     onSave: (String, List<String>) -> Boolean,
     onDelete: () -> Unit
@@ -267,7 +275,7 @@ fun ProxyChainScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
+            if (!twoHopOnly || members.size < 2) FloatingActionButton(
                 onClick = {
                     members = members + ""
                     memberKeys = memberKeys + UUID.randomUUID().toString()
@@ -360,7 +368,7 @@ fun ProxyChainScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 )
                             }
-                            IconButton(
+                            if (!twoHopOnly || members.size > 2) IconButton(
                                 onClick = {
                                     if (member.isBlank()) {
                                         val (remainingMembers, remainingKeys) = withoutProxyChainMember(members, memberKeys, memberKey)

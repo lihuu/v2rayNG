@@ -172,6 +172,8 @@ internal data class DirectCoreSessionSnapshot(
     val version: Long,
     val ruleSnapshot: DirectCoreRuleSnapshot? = null,
     val boundProfiles: Map<String, ProfileItem> = emptyMap(),
+    // In-memory, immutable materialization manifest for this first activation only.
+    val preparedRuleSetFiles: List<DirectCoreRuleSetFile>? = null,
 )
 
 internal interface DirectCoreRuntime {

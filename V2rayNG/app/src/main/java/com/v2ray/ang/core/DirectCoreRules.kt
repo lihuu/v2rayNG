@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.directcore.DirectCore
 import com.v2ray.ang.handler.MmkvManager
@@ -46,10 +47,11 @@ internal data class DirectCoreRuleContent(
     val fragment: Boolean = false,
     val remoteDns: String = "1.1.1.1:53",
     val mux: Boolean = false,
+    val geositeRefs: List<DirectCoreGeoSiteRef> = emptyList(),
 )
 
 internal fun DirectCoreRuleSnapshot.content(): DirectCoreRuleContent =
-    DirectCoreRuleContent(ruleText, ruleSets, bindings, dnsUpstream, mtu, fakeIP, sniffing, fragment, remoteDns, mux)
+    DirectCoreRuleContent(ruleText, ruleSets, bindings, dnsUpstream, mtu, fakeIP, sniffing, fragment, remoteDns, mux, geositeRefs)
 
 /**
  * Default literal-IP LAN direct block for the standalone rule editor. It only
@@ -675,6 +677,7 @@ internal class DirectCoreRulesRepository(
             bindings = content.bindings,
             dnsUpstream = content.dnsUpstream,
             mtu = content.mtu,
+            geositeRefs = content.geositeRefs,
             fakeIP = content.fakeIP,
             sniffing = content.sniffing,
             fragment = content.fragment,
@@ -693,6 +696,17 @@ internal class DirectCoreRulesRepository(
         return DirectCoreRuleDraftResult.Success(next, snapshot)
     }
 
+    /** The editor may avoid work only when the exact configuration is already
+     * queued or last successful. A different draft, including changed source
+     * pins, must be saved/validated normally. Activation still validates independently. */
+    fun unchangedCandidate(content: DirectCoreRuleContent): DirectCoreRulesState? {
+        val state = load()
+        val candidate = state.activationCandidate() ?: return null
+        if (candidate.content() != content) return null
+        if (state.draft != null && state.draft.content() != content) return null
+        return state
+    }
+
     fun queuePending(
         content: DirectCoreRuleContent,
         validate: (DirectCoreRuleSnapshot) -> DirectCoreValidationResult,
@@ -705,6 +719,7 @@ internal class DirectCoreRulesRepository(
             bindings = content.bindings,
             dnsUpstream = content.dnsUpstream,
             mtu = content.mtu,
+            geositeRefs = content.geositeRefs,
             fakeIP = content.fakeIP,
             sniffing = content.sniffing,
             fragment = content.fragment,
@@ -794,7 +809,30 @@ internal object DirectCoreRuleEngine {
             if (chainError != null) {
                 return emptyMap<String, ProfileItem>() to chainError
             }
-            profiles[guid] = record.profile
+            if (record.profile.configType == EConfigType.PROXYCHAIN) {
+                val members = try {
+                    CoreProxyChainSupport.parseMemberRemarks(record.profile.proxyChainProfileList, record.profile.proxyChainProfiles)
+                } catch (_: Exception) {
+                    return emptyMap<String, ProfileItem>() to "direct-core: invalid proxy chain members"
+                }
+                if (members.size != 2) return emptyMap<String, ProfileItem>() to "direct-core: proxy chain requires exactly 2 hops"
+                val stableMembers = mutableListOf<String>()
+                for (remark in members) {
+                    val (member, error) = resolveNodeByRemarks(remark, repository)
+                    if (member == null || error != null) return emptyMap<String, ProfileItem>() to (error ?: "direct-core: missing chain member")
+                    if (member.guid == guid || member.guid in stableMembers ||
+                        member.profile.configType == EConfigType.PROXYCHAIN || implicitChainError(member) != null) {
+                        return emptyMap<String, ProfileItem>() to "direct-core: duplicate, nested or unsupported chain member"
+                    }
+                    stableMembers.add(member.guid)
+                    profiles[member.guid] = member.profile.copy()
+                }
+                // In-memory activation snapshot only: freeze stable GUIDs after resolving
+                // the existing UI's saved remarks. Never rewrite the stored profile.
+                profiles[guid] = record.profile.copy(proxyChainProfileList = stableMembers, proxyChainProfiles = null)
+            } else {
+                profiles[guid] = record.profile.copy()
+            }
         }
         return profiles to null
     }
@@ -816,7 +854,7 @@ internal object DirectCoreRuleEngine {
         if (!profile.browserDialerMode.isNullOrBlank()) {
             return "direct-core: browser dialer is unsupported"
         }
-        if (!profile.proxyChainProfiles.isNullOrBlank() || !profile.proxyChainProfileList.isNullOrEmpty()) {
+        if (profile.configType != EConfigType.PROXYCHAIN && (!profile.proxyChainProfiles.isNullOrBlank() || !profile.proxyChainProfileList.isNullOrEmpty())) {
             return "direct-core: proxy chain nodes are unsupported"
         }
         val subscription = record.subscription
@@ -894,6 +932,14 @@ internal object DirectCoreRuleEngine {
         if (error != null) {
             return null to DirectCoreValidationResult.Invalid(error)
         }
+        return buildPreflightWithProfiles(snapshot, profiles, ruleSetFiles)
+    }
+
+    private fun buildPreflightWithProfiles(
+        snapshot: DirectCoreRuleSnapshot,
+        profiles: Map<String, ProfileItem>,
+        ruleSetFiles: List<DirectCoreRuleSetFile>,
+    ): Pair<String?, DirectCoreValidationResult.Invalid?> {
         val built = DirectCoreProfileMapper.buildRuleTextConfig(
             ruleText = snapshot.ruleText,
             ruleSets = snapshot.ruleSets,
@@ -921,8 +967,13 @@ internal object DirectCoreRuleEngine {
         endpointResolver: DirectCoreEndpointResolver?,
         isCancelled: () -> Boolean = { false },
         geositeProvider: DirectCoreGeoSiteProvider = AndroidDirectCoreGeoSiteProvider,
+        preparedFiles: List<DirectCoreRuleSetFile>? = null,
     ): DirectCoreProfileMapper.Result {
-        val (plan, planError) = planGeoSite(snapshot, geositeProvider)
+        // First activation may reuse the exact verified path/digest manifest. Native New
+        // independently reads and hashes the file at activation; no cached bytes or trust
+        // in mtime. Reload must resolve/verify again before disturbing the old engine.
+        val (plan, planError) = if (preparedFiles != null) GeoSitePlan(snapshot, preparedFiles) to null
+            else planGeoSite(snapshot, geositeProvider)
         if (planError != null || plan == null) {
             return DirectCoreProfileMapper.failure(planError ?: "direct-core: geosite resolution failed")
         }
@@ -945,39 +996,75 @@ internal object DirectCoreRuleEngine {
         )
     }
 
+    internal data class PreparedCandidate(
+        val snapshot: DirectCoreRuleSnapshot,
+        val profilesByGuid: Map<String, ProfileItem>,
+        val configJson: String,
+        val ruleSetFiles: List<DirectCoreRuleSetFile>,
+    )
+
+    /** Resolve pinned rule data, freeze bindings and validate the configuration shape.
+     *  No native compilation here: saving performs preflight, while activation performs
+     *  full validation in the actual native start after endpoint resolution. */
+    fun prepareCandidate(
+        snapshot: DirectCoreRuleSnapshot,
+        repository: DirectCoreNodeRepository,
+        geositeProvider: DirectCoreGeoSiteProvider = AndroidDirectCoreGeoSiteProvider,
+        onTiming: ((String, Long) -> Unit)? = null,
+    ): Pair<PreparedCandidate?, DirectCoreValidationResult.Invalid?> {
+        var tick = System.nanoTime()
+        fun elapsed(stage: String) {
+            val now = System.nanoTime()
+            onTiming?.invoke(stage, (now - tick) / 1_000_000)
+            tick = now
+        }
+        val (plan, planError) = planGeoSite(snapshot, geositeProvider)
+        elapsed("geo")
+        if (planError != null || plan == null) {
+            return null to DirectCoreValidationResult.Invalid(planError ?: "direct-core: geosite resolution failed")
+        }
+        val resolved = plan.snapshot
+        val (profiles, resolveError) = resolveBindingProfiles(resolved, repository)
+        elapsed("nodes")
+        if (resolveError != null) return null to DirectCoreValidationResult.Invalid(resolveError)
+        val (config, buildError) = buildPreflightWithProfiles(resolved, profiles, plan.files)
+        if (buildError != null || config == null) {
+            return null to (buildError ?: DirectCoreValidationResult.Invalid("direct-core: configuration failed"))
+        }
+        if (config.toByteArray(Charsets.UTF_8).size > MAX_CONFIG_BYTES) {
+            return null to DirectCoreValidationResult.Invalid("direct-core: configuration exceeds native size limit")
+        }
+        if (resolved.ruleText.toByteArray(Charsets.UTF_8).size > MAX_RULE_TEXT_BYTES) {
+            return null to DirectCoreValidationResult.Invalid("direct-core: rule text is too large")
+        }
+        elapsed("config")
+        return PreparedCandidate(resolved, profiles, config, plan.files.toList()) to null
+    }
+
     fun validateCandidate(
         snapshot: DirectCoreRuleSnapshot,
         repository: DirectCoreNodeRepository,
         inspector: DirectCoreInspector,
         geositeProvider: DirectCoreGeoSiteProvider = AndroidDirectCoreGeoSiteProvider,
+        onTiming: ((String, Long) -> Unit)? = null,
     ): DirectCoreValidationResult {
-        val (plan, planError) = planGeoSite(snapshot, geositeProvider)
-        if (planError != null || plan == null) {
-            return DirectCoreValidationResult.Invalid(planError ?: "direct-core: geosite resolution failed")
+        val (prepared, error) = prepareCandidate(snapshot, repository, geositeProvider, onTiming)
+        if (error != null || prepared == null) {
+            return error ?: DirectCoreValidationResult.Invalid("direct-core: configuration failed")
         }
-        val resolved = plan.snapshot
-        val (config, buildError) = buildPreflightConfig(resolved, repository, plan.files)
-        if (buildError != null || config == null) {
-            return buildError ?: DirectCoreValidationResult.Invalid("direct-core: configuration failed")
-        }
-        if (config.toByteArray(Charsets.UTF_8).size > MAX_CONFIG_BYTES) {
-            return DirectCoreValidationResult.Invalid("direct-core: configuration exceeds native size limit")
-        }
-        if (resolved.ruleText.toByteArray(Charsets.UTF_8).size > MAX_RULE_TEXT_BYTES) {
-            return DirectCoreValidationResult.Invalid("direct-core: rule text is too large")
-        }
-        val report = inspector.preflight(config)
+        val tick = System.nanoTime()
+        val report = inspector.preflight(prepared.configJson)
+        onTiming?.invoke("native", (System.nanoTime() - tick) / 1_000_000)
         if (!report.valid) {
             val message = report.error.ifBlank { "direct-core: preflight failed" }
             return DirectCoreValidationResult.Invalid(message, report)
         }
-        val (profiles, _) = resolveBindingProfiles(resolved, repository)
         return DirectCoreValidationResult.Valid(
-            configJson = config,
+            configJson = prepared.configJson,
             report = report,
-            profilesByGuid = profiles,
-            snapshot = resolved,
-            geositeRefs = resolved.geositeRefs,
+            profilesByGuid = prepared.profilesByGuid,
+            snapshot = prepared.snapshot,
+            geositeRefs = prepared.snapshot.geositeRefs,
         )
     }
 

@@ -17,12 +17,12 @@ const (
 	// only the independent geosite/ruleSetFiles path gets the bounded larger cap.
 	MaxTextRules = 100000
 
-	maxTextBytes          = 16 << 20
-	maxRuleSets           = 256
-	maxRuleSetBytes       = 32 << 20
-	maxRuleSetRules       = 100000
-	maxGeoSiteSetRules    = 300000
-	maxExpandedRules      = 300000
+	maxTextBytes       = 16 << 20
+	maxRuleSets        = 256
+	maxRuleSetBytes    = 32 << 20
+	maxRuleSetRules    = 100000
+	maxGeoSiteSetRules = 300000
+	maxExpandedRules   = 300000
 	maxRuleSetKeyLen   = 1024
 	maxRegexRules      = 4096
 	maxRegexPatternLen = 4096
@@ -48,7 +48,6 @@ type setRule struct {
 	prefix  netip.Prefix
 	line    int
 	limit   matchLimit
-	key     string
 }
 
 type parsedRuleSet struct {
@@ -899,7 +898,11 @@ func (p *textParser) parseSetBody(body string, maxRules int) (*parsedRuleSet, er
 		return prs, &setParseError{line: 1, msg: "route: ruleSets too large", stats: prs.stats}
 	}
 	lines := splitRuleLines(body)
-	seen := make(map[string]struct{})
+	// The input size and rule count are bounded above. Reserve once to avoid
+	// repeatedly copying large rule arrays and growing the deduplication map.
+	capacity := min(len(lines), maxRules)
+	prs.rules = make([]setRule, 0, capacity)
+	seen := make(map[string]struct{}, capacity)
 	fail := func(line int, msg string) (*parsedRuleSet, error) {
 		prs.stats.Errors++
 		return prs, &setParseError{line: line, msg: msg, stats: prs.stats}
@@ -969,7 +972,6 @@ func (p *textParser) parseSetBody(body string, maxRules int) (*parsedRuleSet, er
 			return fail(lineNo, "too many rules")
 		}
 		seen[key] = struct{}{}
-		sr.key = key
 		prs.rules = append(prs.rules, sr)
 		prs.stats.Valid++
 	}

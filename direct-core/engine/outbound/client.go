@@ -24,8 +24,17 @@ const HandshakeTimeout = 10 * time.Second
 // Domain names in target are sent to the proxy unchanged and are never resolved
 // locally.
 func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, error) {
+	return DialVia(ctx, cfg, network, target, nil)
+}
+
+// DialVia negotiates the hop over an explicitly supplied transport. A chained
+// hop must never fall back to a direct physical socket.
+func DialVia(ctx context.Context, cfg Config, network, target string, transport TransportDialer) (net.Conn, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, wrapStage("config", err)
+	}
+	if cfg.Protocol == "shadowsocks" {
+		return dialShadowsocks(ctx, cfg, network, target, transport)
 	}
 	if err := validateNetwork(network); err != nil {
 		return nil, wrapStage("target", err)
@@ -51,7 +60,7 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 	dialCtx, cancel = context.WithTimeout(dialCtx, HandshakeTimeout)
 	defer cancel()
 
-	tlsConn, err := dialRealityTransport(dialCtx, cfg)
+	tlsConn, err := dialRealityTransport(dialCtx, cfg, transport)
 	if err != nil {
 		return nil, err
 	}
@@ -99,10 +108,14 @@ func Dial(ctx context.Context, cfg Config, network, target string) (net.Conn, er
 // DialMuxTransport negotiates one underlying REALITY connection for a plain
 // VLESS Mux.cool carrier. Ordinary Vision TCP must never use this path.
 func DialMuxTransport(ctx context.Context, cfg Config) (net.Conn, error) {
+	return DialMuxTransportVia(ctx, cfg, nil)
+}
+
+func DialMuxTransportVia(ctx context.Context, cfg Config, transport TransportDialer) (net.Conn, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, wrapStage("config", err)
 	}
-	if cfg.Flow != "" {
+	if cfg.Flow != "" || cfg.Protocol == "shadowsocks" {
 		return nil, wrapStage("config", errOutboundConfig)
 	}
 	if ctx == nil {
@@ -110,7 +123,7 @@ func DialMuxTransport(ctx context.Context, cfg Config) (net.Conn, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, HandshakeTimeout)
 	defer cancel()
-	conn, err := dialRealityTransport(ctx, cfg)
+	conn, err := dialRealityTransport(ctx, cfg, transport)
 	if err != nil {
 		return nil, err
 	}
@@ -121,10 +134,22 @@ func DialMuxTransport(ctx context.Context, cfg Config) (net.Conn, error) {
 	return conn, nil
 }
 
-func dialRealityTransport(ctx context.Context, cfg Config) (net.Conn, error) {
+func dialRealityTransport(ctx context.Context, cfg Config, transport TransportDialer) (net.Conn, error) {
 	serverAddr := net.JoinHostPort(cfg.Server, strconv.Itoa(cfg.Port))
-	rawConn, err := (&net.Dialer{}).DialContext(ctx, "tcp", serverAddr)
-	if err != nil {
+	if transport == nil {
+		if cfg.Via != "" {
+			return nil, wrapStage("config", errOutboundConfig)
+		}
+		transport = (&net.Dialer{}).DialContext
+	}
+	rawConn, err := transport(ctx, "tcp", serverAddr)
+	if err != nil || rawConn == nil {
+		if err == nil {
+			err = errOutboundConfig
+		}
+		if rawConn != nil {
+			_ = rawConn.Close()
+		}
 		return nil, wrapStage("network", err)
 	}
 	closed := false

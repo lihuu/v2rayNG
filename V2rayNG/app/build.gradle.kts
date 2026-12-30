@@ -104,13 +104,18 @@ android {
 
     sourceSets {
         getByName("main") {
-            jniLibs.directories.add("libs")
+            if (!directCoreTestBuild) {
+                jniLibs.directories.add("libs")
+                java.directories.add("src/legacyNative/java")
+                kotlin.directories.add("src/legacyNative/java")
+            }
         }
         if (directCoreTestBuild) {
             val testSourceSet = maybeCreate("playstoreDebug")
-            testSourceSet.java.srcDir("src/directCoreTest/java")
-            testSourceSet.kotlin.srcDir("src/directCoreTest/java")
-            testSourceSet.res.srcDir("src/directCoreTest/res")
+            testSourceSet.java.directories.add("src/directCoreTest/java")
+            testSourceSet.kotlin.directories.add("src/directCoreTest/java")
+            testSourceSet.res.directories.add("src/directCoreTest/res")
+            testSourceSet.assets.directories.add("src/directCoreTest/assets")
             testSourceSet.manifest.srcFile("src/directCoreTest/AndroidManifest.xml")
         }
     }
@@ -171,6 +176,9 @@ kotlin {
 }
 
 androidComponents {
+    beforeVariants { variantBuilder ->
+        if (directCoreTestBuild && variantBuilder.name != "playstoreDebug") variantBuilder.enable = false
+    }
     onVariants { variant ->
         val isFdroid = variant.productFlavors.any { it.first == "distribution" && it.second == "fdroid" }
         val isDirectCoreTest = directCoreTestBuild && variant.name == "playstoreDebug"
@@ -224,6 +232,7 @@ dependencies {
     if (directCoreAarOverride != null) {
         localAppLibs.exclude("direct-engine.aar")
     }
+    if (directCoreTestBuild) localAppLibs.exclude("libv2ray.aar")
     implementation(localAppLibs)
     if (directCoreAarOverride != null) {
         implementation(files(file(directCoreAarOverride)))

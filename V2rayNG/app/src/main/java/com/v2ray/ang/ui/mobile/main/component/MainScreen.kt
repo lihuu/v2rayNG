@@ -65,6 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
@@ -94,7 +96,7 @@ import com.v2ray.ang.ui.mobile.compose.emeraldSwitchColors
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.ui.mobile.main.MainAction
 import com.v2ray.ang.vm.MainViewModel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -143,13 +145,15 @@ fun MainScreen(
     // Session elapsed timer when connected
     var sessionStartElapsed by remember { mutableLongStateOf(0L) }
     var sessionSeconds by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(isRunning) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(isRunning, lifecycle) {
         if (isRunning) {
             if (sessionStartElapsed == 0L) sessionStartElapsed = SystemClock.elapsedRealtime()
-            while (true) {
-                sessionSeconds = ((SystemClock.elapsedRealtime() - sessionStartElapsed) / 1000L).coerceAtLeast(0L)
-                delay(1000L)
-            }
+            collectVisibleSessionSeconds(
+                lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
+                sessionStartElapsed,
+                SystemClock::elapsedRealtime,
+            ) { sessionSeconds = it }
         } else {
             sessionStartElapsed = 0L
             sessionSeconds = 0L
@@ -708,10 +712,12 @@ private fun NodesTabContent(
                 Surface(
                     shape = RoundedCornerShape(EmeraldRadii.pill),
                     color = em.primaryPill,
-                    modifier = Modifier.height(34.dp).clickable { onAction(MainAction.TestRealAllServers) },
+                    modifier = Modifier.height(34.dp).clickable {
+                        onAction(if (DirectCoreTestSelection.isAvailable()) MainAction.TestAllServers else MainAction.TestRealAllServers)
+                    },
                 ) {
                     Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                        Text("测速", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
+                        Text(if (DirectCoreTestSelection.isAvailable()) stringResource(R.string.direct_core_tcp_delay_short) else "测速", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = em.primaryText)
                     }
                 }
                 Spacer(modifier = Modifier.width(6.dp))

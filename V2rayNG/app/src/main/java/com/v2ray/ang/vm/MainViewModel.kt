@@ -15,6 +15,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.CoreNativeManager
+import com.v2ray.ang.core.supportsNodeDelayTest
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.LocateTarget
@@ -988,6 +990,10 @@ class MainViewModel(
     }
 
     fun testAllRealPing(onlyTcp: Boolean = false) {
+        if (!supportsNodeDelayTest(CoreNativeManager.supportsLegacyRuntime, onlyTcp)) {
+            toast(R.string.direct_core_real_delay_unavailable)
+            return
+        }
         cancelAllPing()
         val groupId = uiState.value.selectedGroupId
         val servers = currentServers()
@@ -1044,6 +1050,10 @@ class MainViewModel(
     }
 
     fun testCurrentServerRealPing() {
+        if (!CoreNativeManager.supportsLegacyRuntime) {
+            toast(R.string.direct_core_real_delay_unavailable)
+            return
+        }
         if (!uiState.value.isRunning) return
         _uiState.update { it.copy(isTesting = true, status = MainStatus.Testing) }
         testCurrentServerRealPingService("")

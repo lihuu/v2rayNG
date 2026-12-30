@@ -679,4 +679,13 @@
     <string name="server_proxy_chain_order_help">第 1 项为首跳，最后一项为落地。</string>
     <string name="profile_remarks_reserved">名称不能使用 proxy、direct 或 block</string>
     <string name="profile_remarks_conflict">已有其他节点或链使用该名称，请重命名</string>
+    <string name="direct_core_import_legacy_rules">导入旧版自定义规则</string>
+    <string name="direct_core_import_legacy_result">已导入 %1$d 条，跳过 %2$d 条。保存后下次连接生效。</string>
+    <string name="direct_core_import_legacy_error">旧版规则导入失败，已有规则未修改。</string>
+    <string name="direct_core_rule_conditions">匹配条件</string>
+    <string name="direct_core_rule_condition_help">每行一个条件，例如域名后缀 domain:example.com、精确域名 full:example.com 或 IP-CIDR,10.0.0.0/8。任一条件命中均使用本卡片出口。</string>
+    <string name="direct_core_rule_source_locked">规则集来源的条件只读。可调整出口与顺序；如需例外，请在本规则前添加手工规则。</string>
+    <string name="direct_core_add_override_before">在此规则前添加覆盖规则</string>
+    <string name="direct_core_real_delay_unavailable">独立内核暂不支持真连接延迟测试，请使用 TCP 测速。</string>
+    <string name="direct_core_tcp_delay_short">TCP 测速</string>
 </resources>

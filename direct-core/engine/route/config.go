@@ -92,7 +92,7 @@ type domainRule struct {
 	keyword bool
 	value   string
 	re      *regexp.Regexp
-	dest    destination
+	dest    *destination
 	order   int
 	limit   matchLimit
 	never   bool
@@ -101,7 +101,7 @@ type domainRule struct {
 
 type ipRule struct {
 	prefix netip.Prefix
-	dest   destination
+	dest   *destination
 	order  int
 	limit  matchLimit
 	never  bool
@@ -109,7 +109,7 @@ type ipRule struct {
 }
 
 type genericRule struct {
-	dest   destination
+	dest   *destination
 	order  int
 	limit  matchLimit
 	source ruleSource
@@ -117,7 +117,7 @@ type genericRule struct {
 
 type orderedRule struct {
 	order  int
-	dest   destination
+	dest   *destination
 	limit  matchLimit
 	source ruleSource
 }
@@ -141,8 +141,6 @@ type Engine struct {
 	defaultSource     ruleSource
 	version           int
 	pendingResolution bool
-	domainRules       []domainRule
-	ipRules           []ipRule
 	genericRules      []genericRule
 	plan              string
 
@@ -156,11 +154,12 @@ type Engine struct {
 	resolver *directResolver
 	diag     *diagnostics
 
-	dialMu    sync.RWMutex
-	dialer    DialFunc
-	muxMu     sync.Mutex
-	muxPools  map[outbound.Config]*outbound.MuxPool
-	muxClosed bool
+	dialMu          sync.RWMutex
+	dialer          DialFunc
+	muxMu           sync.Mutex
+	muxPools        map[outbound.Config]*outbound.MuxPool
+	outboundConfigs map[string]outbound.Config
+	muxClosed       bool
 
 	activeMu sync.Mutex
 	active   map[net.Conn]struct{}
@@ -706,12 +705,12 @@ func parseConfigOptions(input string, allowPending bool) (*Engine, *PreflightRes
 		if err != nil {
 			return nil, report, err
 		}
-		if err := checkFields(oo, "name", "server", "port", "uuid", "serverName", "publicKey", "shortId", "fingerprint", "flow"); err != nil {
+		if err := checkFields(oo, "name", "server", "port", "uuid", "serverName", "publicKey", "shortId", "fingerprint", "flow", "via", "protocol", "method", "password"); err != nil {
 			return nil, report, err
 		}
 		cfg, err := parseOutbound(oo, i)
-		cfg.FragmentEnabled = fragment
-		cfg.MuxEnabled = muxEnabled && cfg.Flow == ""
+		cfg.FragmentEnabled = fragment && cfg.Protocol != "shadowsocks"
+		cfg.MuxEnabled = muxEnabled && cfg.Flow == "" && cfg.Protocol != "shadowsocks"
 		if err != nil {
 			return nil, report, err
 		}
@@ -734,6 +733,9 @@ func parseConfigOptions(input string, allowPending bool) (*Engine, *PreflightRes
 		outbounds[cfg.Name] = cfg
 	}
 
+	if err := validateChainGraph(outbounds); err != nil {
+		return nil, report, err
+	}
 	_, hasRuleText := obj["ruleText"]
 	_, hasRules := obj["rules"]
 	_, hasDefault := obj["default"]
@@ -1020,10 +1022,14 @@ func parseConfigOptions(input string, allowPending bool) (*Engine, *PreflightRes
 		defaultDest:       defaultDest,
 		defaultSource:     defaultSource,
 		pendingResolution: pendingResolution,
-		domainRules:       sink.domainRules,
-		ipRules:           sink.ipRules,
+		domainExact:       sink.domainExact,
+		domainSuffix:      sink.domainSuffix,
+		domainOther:       sink.domainOther,
+		ipV4:              sink.ipV4,
+		ipV6:              sink.ipV6,
 		genericRules:      sink.genericRules,
 		dialer:            outbound.Dial,
+		outboundConfigs:   outbounds,
 		active:            make(map[net.Conn]struct{}),
 		diag:              &diagnostics{},
 	}
@@ -1036,15 +1042,15 @@ func parseConfigOptions(input string, allowPending bool) (*Engine, *PreflightRes
 	if sniffing || !fakeIP {
 		e.plan = buildNativePlan(mtu, nil, minGenericOrder)
 	} else if textMode {
-		planRules := e.ipRules
+		planRules := sink.nativeIPRules
 		if len(planRules) > MaxNativePlanLines-3 {
 			planRules = planRules[:MaxNativePlanLines-3]
 		}
 		e.plan = buildNativePlan(mtu, planRules, minGenericOrder)
 	} else {
-		e.plan = buildNativePlan(mtu, e.ipRules, minGenericOrder)
+		e.plan = buildNativePlan(mtu, sink.nativeIPRules, minGenericOrder)
 	}
-	e.buildIndexes()
+	e.sortRuleIndexes()
 
 	fake, err := newFakePool(e.ttl, now)
 	if err != nil {
@@ -1098,7 +1104,40 @@ func parseOutbound(obj map[string]jValue, index int) (outbound.Config, error) {
 	if cfg.Flow, err = readStr("flow"); err != nil {
 		return cfg, err
 	}
+	if cfg.Protocol, err = readStr("protocol"); err != nil {
+		return cfg, err
+	}
+	if cfg.Method, err = readStr("method"); err != nil {
+		return cfg, err
+	}
+	if cfg.Password, err = readStr("password"); err != nil {
+		return cfg, err
+	}
+	if cfg.Via, err = readStr("via"); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
+}
+
+// Every referenced hop must exist in this immutable activation. Bound chain
+// length and reject self/cycles before any sockets can be created.
+func validateChainGraph(nodes map[string]outbound.Config) error {
+	const maxHops = 8
+	for name := range nodes {
+		seen := map[string]bool{}
+		for current := name; current != ""; {
+			if seen[current] || len(seen) >= maxHops {
+				return errors.New("route: outbound chain is cyclic or exceeds hop limit")
+			}
+			node, ok := nodes[current]
+			if !ok {
+				return errors.New("route: outbound chain references missing hop")
+			}
+			seen[current] = true
+			current = node.Via
+		}
+	}
+	return nil
 }
 
 func validateUpstream(s string) (string, error) {

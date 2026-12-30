@@ -680,4 +680,11 @@
     <string name="server_proxy_chain_order_help">First item is the first hop; last item is the landing hop.</string>
     <string name="profile_remarks_reserved">Name cannot be proxy, direct or block</string>
     <string name="profile_remarks_conflict">Another node or chain already uses this name; rename it</string>
+    <string name="direct_core_import_legacy_rules">Importar regras personalizadas antigas</string>
+    <string name="direct_core_import_legacy_result">Importadas: %1$d; ignoradas: %2$d. Guarde para aplicar na próxima ligação.</string>
+    <string name="direct_core_import_legacy_error">Não foi possível importar regras antigas. As regras existentes foram mantidas.</string>
+    <string name="direct_core_rule_conditions">Condições de correspondência</string>
+    <string name="direct_core_rule_condition_help">Uma condição por linha, como DOMAIN-SUFFIX,example.com. Todas as condições utilizam a saída deste cartão.</string>
+    <string name="direct_core_rule_source_locked">As condições da fonte são só de leitura. Altere a saída ou a ordem ou adicione uma regra manual antes.</string>
+    <string name="direct_core_add_override_before">Adicionar exceção antes desta regra</string>
 </resources>

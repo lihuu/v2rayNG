@@ -250,3 +250,27 @@ func TestLargeGeoSiteFileBoundDoesNotRaiseOrdinarySetLimit(t *testing.T) {
 		t.Fatalf("ordinary 100001-entry set accepted: %s", raw)
 	}
 }
+
+// A frozen Android path/digest manifest does not authorize changed file bytes.
+func TestGeoSiteFileChangedAfterPreflightRejectsActivation(t *testing.T) {
+	path, sha := writeRuleSetFile(t, t.TempDir(), "geo.rules", "DOMAIN-SUFFIX,original.example\n")
+	input := textConfigWithOutbounds(testOutbound("primary"), "GEOSITE,geo,DIRECT\nFINAL,primary\n",
+		`"ruleSetFiles":{"geosite:geo":{"path":`+quotedJSON(path)+`,"sha256":`+quotedJSON(sha)+`}}`)
+	if _, err := Preflight(input); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("DOMAIN-SUFFIX,modified.example\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := New(input); err == nil {
+		e.Close()
+		t.Fatal("modified rule file activated")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := New(input); err == nil {
+		e.Close()
+		t.Fatal("removed rule file activated")
+	}
+}
